@@ -391,7 +391,7 @@ export function StoreConfigForm({ themeName, onSubmit, isGenerating, initialValu
           </Label>
           <Textarea
             id="product-desc"
-            placeholder="Decrivez brievement votre produit pour des textes plus pertinents..."
+            placeholder="À quoi il sert, comment on l'utilise, matière, taille, contenu de la boîte... Les chiffres et caractéristiques affichés viendront uniquement d'ici."
             value={productDescription}
             onChange={(e) => setProductDescription(e.target.value)}
             disabled={isGenerating}
@@ -407,7 +407,7 @@ export function StoreConfigForm({ themeName, onSubmit, isGenerating, initialValu
           </Label>
           <Textarea
             id="marketing-angles"
-            placeholder="Ex : Insistez sur la naturalité du produit · Ciblez les mamans actives 30-45 ans · Ton chaleureux et bienveillant · Valorisez la qualité artisanale · Mettez en avant la rapidité des résultats..."
+            placeholder="Ex : Gain de temps le matin · Facile même pour un débutant · Fini le mal de place dans la cuisine · Pour les mamans pressées..."
             value={marketingAngles}
             onChange={(e) => setMarketingAngles(e.target.value)}
             disabled={isGenerating}
@@ -415,7 +415,7 @@ export function StoreConfigForm({ themeName, onSubmit, isGenerating, initialValu
             className="resize-none"
           />
           <p className="text-xs text-muted-foreground">
-            Décrivez vos angles marketing, votre ton, votre cible ou toute direction créative. L&apos;IA s&apos;appuiera sur ces indications pour générer des textes alignés avec votre vision.
+            Les raisons pour lesquelles on achète votre produit, de la plus importante à la moins importante. Elles guident tous les textes ; l&apos;IA les complète avec une recherche sur internet.
           </p>
         </div>
 
@@ -637,18 +637,19 @@ export function StoreConfigForm({ themeName, onSubmit, isGenerating, initialValu
           </svg>
           <span style={{ fontSize: 12, color: "var(--text-secondary)" }}>
             {(() => {
-              const baseInput = 8000;
-              const baseOutput = 4000;
+              // 6 pages + recherche marché + simplification + vérification de la langue
+              const baseInput = 85000;
+              const baseOutput = 38000;
               const perProduct = 1500;
               const perImage = 800;
               const inputTokens = baseInput + productNames.length * perProduct + productImages.length * perImage;
               const outputTokens = baseOutput;
-              // Gemini 2.5 Flash pricing: $0.15/MTok input, $0.60/MTok output
-              const inputCostMin = (inputTokens / 1_000_000) * 0.15;
-              const outputCostMin = (outputTokens / 1_000_000) * 0.60;
-              const totalMin = inputCostMin + outputCostMin;
+              // Gemini 3.5 Flash Lite : 0,30 $/MTok en entrée, 2,50 $/MTok en sortie ; recherche web : ~0,02 $
+              const inputCostMin = (inputTokens / 1_000_000) * 0.30;
+              const outputCostMin = (outputTokens / 1_000_000) * 2.50;
+              const totalMin = inputCostMin + outputCostMin + 0.02;
               const totalMax = totalMin * 1.4;
-              return `Coût estimé : ~$${totalMin.toFixed(3)} – $${totalMax.toFixed(3)} (gemini-2.5-flash)`;
+              return `Coût estimé : ~$${totalMin.toFixed(3)} – $${totalMax.toFixed(3)} (gemini-3.5-flash-lite)`;
             })()}
           </span>
         </div>

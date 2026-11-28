@@ -28,14 +28,15 @@ _MAX_IMAGES = 50
 _MAX_IMAGE_BYTES = 100 * 1024 * 1024
 from app.database import theme_history_add, theme_history_list, theme_history_get, theme_history_delete, theme_history_clear, save_theme_zip, get_theme_zip, delete_theme_zip, save_theme_output_zip, get_theme_output_zip, delete_theme_output_zip, clear_all_theme_output_zips, list_theme_output_zip_ids, analytics_record, analytics_increment_regen, analytics_get_summary, log_activity, save_session_config, get_session_config
 from app.models.theme_schemas import UploadResponse, GenerationStep
-from app.services.theme.theme_parser import extract_theme, cleanup_session, ThemeStructure, EDITABLE_JSON_FILES
+from app.services.theme.theme_parser import extract_theme, cleanup_session, load_editable_files, ThemeStructure, EDITABLE_JSON_FILES
 from app.services.theme.text_mapper import extract_text_slots
 from app.services.theme.ai_generator import generate_all_texts, generate_single_section
 from app.services.theme.mock_generator import generate_mock_texts
 from app.services.theme.theme_modifier import apply_generated_texts, _is_story_structure, _rebuild_to_story_structure
-from app.services.theme.theme_translator import translate_remaining_texts
+from app.services.theme.theme_translator import apply_translations, find_theme_translations, localize_delay
 from app.services.theme.theme_exporter import export_theme, required_pages
 from app.utils.json_handler import read_theme_json, detect_json_format
+from app.utils.sse import with_heartbeat
 
 router = APIRouter(prefix="/api/theme", tags=["theme"], dependencies=[Depends(verify_token)])
 
@@ -80,6 +81,9 @@ def _save_session_meta(session_id: str, session: dict) -> None:
         "delivery_delay": session.get("delivery_delay", "3-5 jours ouvrés"),
         "return_policy_days": session.get("return_policy_days", "30"),
         "marketing_angles": session.get("marketing_angles"),
+        "market_brief": session.get("market_brief"),
+        "translations": session.get("translations"),
+        "delivery_delay_local": session.get("delivery_delay_local"),
         "generated_texts": session.get("generated_texts"),
         "zip_path": session.get("zip_path"),
         "history_id": session.get("history_id"),
@@ -102,6 +106,9 @@ def _save_session_meta(session_id: str, session: dict) -> None:
         "delivery_delay": meta["delivery_delay"],
         "return_policy_days": meta["return_policy_days"],
         "marketing_angles": meta["marketing_angles"],
+        "market_brief": meta["market_brief"],
+        "translations": meta["translations"],
+        "delivery_delay_local": meta["delivery_delay_local"],
     }
     import asyncio as _asyncio
     try:
@@ -202,6 +209,9 @@ async def _restore_session(session_id: str) -> dict | None:
             "delivery_delay": meta.get("delivery_delay", "3-5 jours ouvrés"),
             "return_policy_days": meta.get("return_policy_days", "30"),
             "marketing_angles": meta.get("marketing_angles"),
+            "market_brief": meta.get("market_brief"),
+            "translations": meta.get("translations"),
+            "delivery_delay_local": meta.get("delivery_delay_local"),
             "zip_path": meta.get("zip_path"),
             "history_id": meta.get("history_id"),
             "created_at": meta.get("created_at", datetime.now().isoformat()),
@@ -237,6 +247,9 @@ async def _restore_session(session_id: str) -> dict | None:
         "delivery_delay": meta.get("delivery_delay", "3-5 jours ouvrés"),
         "return_policy_days": meta.get("return_policy_days", "30"),
         "marketing_angles": meta.get("marketing_angles"),
+        "market_brief": meta.get("market_brief"),
+        "translations": meta.get("translations"),
+        "delivery_delay_local": meta.get("delivery_delay_local"),
         "zip_path": meta.get("zip_path"),
         "history_id": meta.get("history_id"),
         "created_at": meta.get("created_at"),
@@ -438,9 +451,13 @@ async def generate_theme(
     async def event_stream():
         all_results = {}
         has_any_success = False
+        last_error = ""
         _start_time = _time.monotonic()
 
         generator_fn = generate_mock_texts if settings.use_mock else generate_all_texts
+        # The form's default delay is written in French
+        delay = delivery_delay if settings.use_mock else await localize_delay(delivery_delay, language)
+        session["delivery_delay_local"] = delay
 
         async for step_id, status, data in generator_fn(
             store_name=store_name,
@@ -453,15 +470,19 @@ async def generate_theme(
             product_price=product_price,
             store_address=store_address,
             siret=siret,
-            delivery_delay=delivery_delay,
+            delivery_delay=delay,
             return_policy_days=return_policy_days,
             marketing_angles=marketing_angles,
         ):
             step_data = None
-            if status == "done" and step_id != "complete":
+            if step_id == "research":
+                if status == "done":
+                    session["market_brief"] = data
+            elif status == "done" and step_id != "complete":
                 step_data = data
             elif status == "error" and data:
                 step_data = data
+                last_error = str(data.get("error", ""))[:200]
 
             step = GenerationStep(
                 step=step_id,
@@ -470,7 +491,7 @@ async def generate_theme(
                 data=step_data,
             )
 
-            if status == "done" and data and step_id != "complete":
+            if status == "done" and data and step_id not in ("complete", "research"):
                 all_results[step_id] = data
                 has_any_success = True
             elif step_id == "complete" and data:
@@ -484,7 +505,7 @@ async def generate_theme(
             error_step = GenerationStep(
                 step="preview",
                 status="error",
-                message="Aucun texte n'a pu etre genere. Verifiez votre cle API et le modele configure.",
+                message=f"Aucun texte n'a pu être généré. {last_error or 'Vérifiez la clé API et le modèle configuré.'}",
             )
             yield f"data: {error_step.model_dump_json()}\n\n"
             try:
@@ -514,6 +535,26 @@ async def generate_theme(
         except Exception:
             pass
 
+        # Last check: no text of the final theme may be in another language
+        session["translations"] = {}
+        if not settings.use_mock:
+            yield f"data: {_language_step('generating').model_dump_json()}\n\n"
+            try:
+                session["translations"], left = await find_theme_translations(
+                    session["structure"],
+                    lambda trial: apply_generated_texts(
+                        trial, all_results, language=language, target_gender=target_gender,
+                        store_name=store_name, delivery_delay=delay, return_policy_days=return_policy_days,
+                    ),
+                    language,
+                    [store_name, *parsed_product_names],
+                )
+                step = _language_step("done", len(session["translations"]), left)
+            except Exception as e:
+                logger.exception("Language check failed for session %s", session_id)
+                step = _language_step("error", error=str(e))
+            yield f"data: {step.model_dump_json()}\n\n"
+
         session["generated_texts"] = all_results
         _save_session_meta(session_id, session)
 
@@ -539,7 +580,7 @@ async def generate_theme(
         yield f"data: {preview_step.model_dump_json()}\n\n"
 
     return StreamingResponse(
-        event_stream(),
+        with_heartbeat(event_stream()),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",
@@ -571,30 +612,19 @@ async def apply_theme(
         language = session.get("language", "fr")
         target_gender = session.get("target_gender", "femme")
         store_name = session.get("store_name", "")
-        delivery_delay = session.get("delivery_delay", "")
+        delivery_delay = session.get("delivery_delay_local") or session.get("delivery_delay", "")
         return_policy_days = session.get("return_policy_days", "30")
 
         # Refresh parsed_files from current disk state before applying.
         # This ensures re-apply works correctly: if the user goes back to preview
         # and applies again, we need to read the already-modified files (not the
         # original in-memory cache) so text surgery can find the current values.
-        for rel_path in EDITABLE_JSON_FILES:
-            file_path = structure.extract_dir / rel_path
-            if file_path.exists():
-                try:
-                    data, comment = read_theme_json(file_path)
-                    is_compact = detect_json_format(file_path)
-                    structure.parsed_files[rel_path] = (data, comment, is_compact)
-                except Exception:
-                    pass  # Keep stale cache entry if read fails
+        load_editable_files(structure)
 
         modified_files = apply_generated_texts(structure, all_results, language=language, target_gender=target_gender, store_name=store_name, delivery_delay=delivery_delay, return_policy_days=return_policy_days)
 
-        # NOTE: translate_remaining_texts is intentionally NOT called here.
-        # Translation already ran during the Generate step (POST /generate).
-        # Calling it again with stale parsed_files would use pre-apply text values
-        # as old_val, potentially matching and incorrectly replacing unrelated fields
-        # in already-translated files — corrupting the theme.
+        # Texts the generator does not cover, translated during the Generate step
+        modified_files |= apply_translations(structure.extract_dir, language, session.get("translations") or {})
 
         session["generated_texts"] = all_results
         session["modified_files"] = modified_files
@@ -818,9 +848,14 @@ async def regenerate_section(
     product_price = meta.get("product_price") or session.get("product_price")
     store_address = meta.get("store_address") or session.get("store_address")
     siret = meta.get("siret") or session.get("siret")
-    delivery_delay = meta.get("delivery_delay") or session.get("delivery_delay", "3-5 jours ouvrés")
+    delivery_delay = (
+        session.get("delivery_delay_local")
+        or meta.get("delivery_delay")
+        or session.get("delivery_delay", "3-5 jours ouvrés")
+    )
     return_policy_days = meta.get("return_policy_days") or session.get("return_policy_days", "30")
     marketing_angles = meta.get("marketing_angles") or session.get("marketing_angles")
+    market_brief = meta.get("market_brief") or session.get("market_brief")
 
     # Re-use existing product images if still on disk
     images_dir = settings.temp_path / session_id / "_product_images"
@@ -846,6 +881,7 @@ async def regenerate_section(
             delivery_delay=delivery_delay,
             return_policy_days=return_policy_days,
             marketing_angles=marketing_angles,
+            market_brief=market_brief,
         ):
             step_obj = GenerationStep(
                 step=step_id,
@@ -871,7 +907,7 @@ async def regenerate_section(
                 pass
 
     return StreamingResponse(
-        regen_stream(),
+        with_heartbeat(regen_stream()),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",
@@ -893,9 +929,23 @@ async def get_analytics(current_user: dict = Depends(verify_token)):
         raise HTTPException(status_code=500, detail=f"Erreur analytics: {str(e)}")
 
 
+def _language_step(status: str, translated: int = 0, left: list[str] | None = None, error: str = "") -> GenerationStep:
+    """Progress event of the final language check."""
+    if status == "generating":
+        message = "Vérification de la langue de tous les textes..."
+    elif status == "error":
+        message = f"La langue n'a pas pu être vérifiée : {error[:150]}"
+    elif left:
+        message = f"{translated} textes traduits, {len(left)} à vérifier à la main (ex : « {left[0][:60]} »)"
+    else:
+        message = f"Langue vérifiée ({translated} textes du thème traduits)"
+    return GenerationStep(step="language", status=status, message=message, data={"left": len(left or [])})
+
+
 def _step_message(step_id: str, status: str, data: dict | None = None) -> str:
     """Get a human-readable message for a generation step."""
     labels = {
+        "research":     "Recherche des angles marketing sur internet",
         "colors":       "Palette de couleurs",
         "homepage":     "Textes page d'accueil",
         "product_page": "Textes page produit",
@@ -907,6 +957,8 @@ def _step_message(step_id: str, status: str, data: dict | None = None) -> str:
         "complete":     "Génération terminée",
     }
     label = labels.get(step_id, step_id)
+    if step_id == "research" and status == "done" and not data:
+        return "Recherche internet indisponible : textes basés sur vos informations"
     if status == "generating":
         return f"Generation en cours : {label}..."
     elif status == "done":

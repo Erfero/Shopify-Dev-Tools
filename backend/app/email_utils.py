@@ -3,6 +3,7 @@
 Requires SMTP_HOST, SMTP_USER, SMTP_PASSWORD to be set in the environment.
 If not configured, notifications are silently skipped (logged at INFO level).
 """
+import asyncio
 import logging
 import smtplib
 from email.mime.text import MIMEText
@@ -18,7 +19,7 @@ def _send(to_email: str, subject: str, body: str) -> None:
     msg["Subject"] = subject
     msg["From"] = settings.smtp_from or settings.smtp_user
     msg["To"] = to_email
-    with smtplib.SMTP(settings.smtp_host, settings.smtp_port) as smtp:
+    with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=15) as smtp:
         smtp.ehlo()
         smtp.starttls()
         smtp.login(settings.smtp_user, settings.smtp_password)
@@ -38,7 +39,7 @@ async def send_approval_email(to_email: str, display_name: str) -> None:
             "Bonne utilisation !\n\n"
             "— L'équipe Shopify Dev Tools"
         )
-        _send(to_email, "Votre compte a été approuvé — Shopify Dev Tools", body)
+        await asyncio.to_thread(_send, to_email, "Votre compte a été approuvé — Shopify Dev Tools", body)
         logger.info("Approval email sent to %s", to_email)
     except Exception as e:
         logger.warning("Failed to send approval email to %s: %s", to_email, e)
@@ -62,7 +63,7 @@ async def send_reset_code_email(to_email: str, display_name: str, code: str) -> 
             "Si vous n'êtes pas à l'origine de cette demande, ignorez cet email.\n\n"
             "— L'équipe Shopify Dev Tools"
         )
-        _send(to_email, f"[{code}] Réinitialisation de votre mot de passe", body)
+        await asyncio.to_thread(_send, to_email, f"[{code}] Réinitialisation de votre mot de passe", body)
         logger.info("Reset code email sent to %s", to_email)
     except Exception as e:
         logger.warning("Failed to send reset code email to %s: %s", to_email, e)

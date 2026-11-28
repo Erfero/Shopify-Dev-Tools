@@ -1,11 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Layers, Loader2, CheckCircle, Eye, EyeOff } from "lucide-react";
-import { API_BASE } from "@/lib/config";
-import { setToken, setUser } from "@/lib/auth";
+import { postAuth, wakeServer } from "@/lib/api-fetch";
+import { saveSession, updateActivity, AuthResponse } from "@/lib/auth";
 import { GoogleAuthButton } from "@/components/GoogleAuthButton";
 
 /** Auto-derive a display name from an email address. */
@@ -27,6 +27,8 @@ export default function RegisterPage() {
   const [loading, setLoading] = useState(false);
   const [pending, setPending] = useState(false);
 
+  useEffect(() => { wakeServer(); }, []);
+
   function handleEmailChange(val: string) {
     setEmail(val);
     if (!displayName || displayName === nameFromEmail(email)) {
@@ -43,25 +45,16 @@ export default function RegisterPage() {
     }
     setLoading(true);
     try {
-      const res = await fetch(`${API_BASE}/api/auth/register`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password, display_name: displayName.trim() }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.detail || "Erreur lors de la création du compte.");
-        return;
-      }
+      const data = await postAuth<AuthResponse>("register", { email, password, display_name: displayName.trim() });
       if (data.access_token) {
-        setToken(data.access_token, true);
-        setUser({ email, is_admin: data.is_admin, display_name: data.display_name });
+        saveSession(data, true);
+        updateActivity();
         router.replace("/");
       } else {
         setPending(true);
       }
-    } catch {
-      setError("Impossible de contacter le serveur. Veuillez réessayer dans quelques secondes.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Erreur lors de la création du compte.");
     } finally {
       setLoading(false);
     }

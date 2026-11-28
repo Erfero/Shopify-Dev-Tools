@@ -51,6 +51,29 @@ async def _verify_password_async(password: str, hashed: str) -> bool:
     return await asyncio.to_thread(_verify_password, password, hashed)
 
 
+def _normalize_email(email: str) -> str:
+    return email.strip().lower()
+
+
+def _token_response(user: dict) -> dict:
+    """Session payload returned by every way of logging in."""
+    display_name = user.get("display_name") or _display_name_from_email(user["email"])
+    token = create_access_token({
+        "sub": user["id"],
+        "email": user["email"],
+        "display_name": display_name,
+        "is_admin": user["is_admin"],
+        "is_approved": True,
+    })
+    return {
+        "access_token": token,
+        "token_type": "bearer",
+        "email": user["email"],
+        "is_admin": user["is_admin"],
+        "display_name": display_name,
+    }
+
+
 class RegisterRequest(BaseModel):
     email: str
     password: str
@@ -89,59 +112,52 @@ async def register(req: RegisterRequest):
     if len(req.password) < 6:
         raise HTTPException(status_code=400, detail="Le mot de passe doit contenir au moins 6 caractères.")
 
-    existing = await get_user_by_email(req.email.lower())
+    email = _normalize_email(req.email)
+    existing = await get_user_by_email(email)
     if existing:
         raise HTTPException(status_code=400, detail="Cet email est déjà utilisé.")
 
-    is_admin = bool(settings.admin_email and req.email.lower() == settings.admin_email.lower())
+    is_admin = bool(settings.admin_email and email == settings.admin_email.lower())
     is_approved = True  # tous les nouveaux comptes sont auto-approuvés
 
     # Use provided display_name or auto-generate from email
-    display_name = req.display_name.strip() or _display_name_from_email(req.email)
+    display_name = req.display_name.strip() or _display_name_from_email(email)
 
     user_id = str(uuid.uuid4())
     password_hash = await _hash_password_async(req.password)
-    await create_user(user_id, req.email.lower(), password_hash, is_approved, is_admin, display_name)
+    await create_user(user_id, email, password_hash, is_approved, is_admin, display_name)
 
-    await log_activity(req.email.lower(), "register")
+    await log_activity(email, "register")
 
-    token = create_access_token({
-        "sub": user_id,
-        "email": req.email.lower(),
-        "display_name": display_name,
-        "is_admin": is_admin,
-        "is_approved": True,
-    })
-    return {"access_token": token, "token_type": "bearer", "is_admin": is_admin, "display_name": display_name}
+    return _token_response({"id": user_id, "email": email, "is_admin": is_admin, "display_name": display_name})
 
 
 @router.post("/login")
 async def login(req: LoginRequest):
-    user = await get_user_by_email(req.email.lower())
+    user = await get_user_by_email(_normalize_email(req.email))
     if not user or not await _verify_password_async(req.password, user["password_hash"]):
         raise HTTPException(status_code=401, detail="Email ou mot de passe incorrect.")
 
     if not user["is_approved"]:
         raise HTTPException(status_code=403, detail="Votre compte est en attente d'approbation par l'administrateur.")
 
-    token = create_access_token({
-        "sub": user["id"],
-        "email": user["email"],
-        "display_name": user.get("display_name") or _display_name_from_email(user["email"]),
-        "is_admin": user["is_admin"],
-        "is_approved": True,
-    })
     # Run both DB writes in parallel — they are independent
     await asyncio.gather(
         log_activity(user["email"], "login"),
         set_last_login(user["email"]),
     )
-    return {
-        "access_token": token,
-        "token_type": "bearer",
-        "is_admin": user["is_admin"],
-        "display_name": user.get("display_name") or _display_name_from_email(user["email"]),
-    }
+    return _token_response(user)
+
+
+@router.post("/refresh")
+async def refresh(current_user: dict = Depends(verify_token)):
+    """Exchange a still-valid token for a fresh one, so active users are never logged out."""
+    user = await get_user_by_id(current_user["sub"])
+    if not user:
+        raise HTTPException(status_code=401, detail="Compte introuvable. Veuillez vous reconnecter.")
+    if not user["is_approved"]:
+        raise HTTPException(status_code=403, detail="Votre compte est en attente d'approbation par l'administrateur.")
+    return _token_response(user)
 
 
 @router.get("/me")
@@ -288,13 +304,14 @@ async def remove_user(user_id: str, current_user: dict = Depends(_require_admin)
 @router.post("/request-reset")
 async def request_reset(req: ResetRequestRequest):
     """Create a password reset request and send the code by email."""
-    user = await get_user_by_email(req.email.lower())
+    email = _normalize_email(req.email)
+    user = await get_user_by_email(email)
     if user:
         code = "".join(random.choices(string.ascii_uppercase + string.digits, k=6))
-        await create_reset_request(req.email.lower(), code)
+        await create_reset_request(email, code)
         display_name = user.get("display_name") or _display_name_from_email(user["email"])
         # Send code by email (silently skipped if SMTP not configured — code still visible in admin)
-        await send_reset_code_email(req.email.lower(), display_name, code)
+        await send_reset_code_email(email, display_name, code)
     return {"status": "ok"}
 
 
@@ -303,10 +320,11 @@ async def reset_password_endpoint(req: ResetPasswordRequest):
     """Validate a reset code and update the user's password."""
     if len(req.new_password) < 6:
         raise HTTPException(status_code=400, detail="Le mot de passe doit contenir au moins 6 caractères.")
-    valid = await consume_reset_code(req.email.lower(), req.code.upper())
+    email = _normalize_email(req.email)
+    valid = await consume_reset_code(email, req.code.strip().upper())
     if not valid:
         raise HTTPException(status_code=400, detail="Code invalide ou expiré. Refaites une demande.")
-    user = await get_user_by_email(req.email.lower())
+    user = await get_user_by_email(email)
     if not user:
         raise HTTPException(status_code=404, detail="Utilisateur introuvable.")
     new_hash = await _hash_password_async(req.new_password)
@@ -340,8 +358,11 @@ class GoogleAuthRequest(BaseModel):
 async def google_auth(req: GoogleAuthRequest):
     """Verify a Google ID token and return a JWT for our app."""
     # Call Google's tokeninfo endpoint to verify the token
-    async with _httpx.AsyncClient(timeout=10) as client:
-        r = await client.get(f"https://oauth2.googleapis.com/tokeninfo?id_token={req.credential}")
+    try:
+        async with _httpx.AsyncClient(timeout=10) as client:
+            r = await client.get("https://oauth2.googleapis.com/tokeninfo", params={"id_token": req.credential})
+    except _httpx.HTTPError:
+        raise HTTPException(status_code=503, detail="Google ne répond pas. Réessayez dans quelques secondes.")
 
     if r.status_code != 200:
         raise HTTPException(status_code=401, detail="Token Google invalide.")
@@ -383,16 +404,4 @@ async def google_auth(req: GoogleAuthRequest):
         set_last_login(email),
     )
 
-    token = create_access_token({
-        "sub": user["id"],
-        "email": user["email"],
-        "display_name": user.get("display_name") or google_name,
-        "is_admin": user["is_admin"],
-        "is_approved": True,
-    })
-    return {
-        "access_token": token,
-        "token_type": "bearer",
-        "is_admin": user["is_admin"],
-        "display_name": user.get("display_name") or google_name,
-    }
+    return _token_response({**user, "display_name": user.get("display_name") or google_name})

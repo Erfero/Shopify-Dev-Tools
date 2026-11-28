@@ -8,7 +8,7 @@ import {
   clearHistory,
   type HistoryEntry,
 } from "@/lib/api-theme";
-import { getToken } from "@/lib/auth";
+import { apiFetch } from "@/lib/api-fetch";
 import { toast } from "sonner";
 import { History, Download, Trash2, FileArchive, X, Loader2 } from "lucide-react";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
@@ -47,10 +47,7 @@ export function ThemeHistoryPanel({ onClose, isAdmin = false }: { onClose: () =>
   const handleDownload = async (entry: HistoryEntry) => {
     setDownloading(entry.id);
     try {
-      const token = getToken();
-      const res = await fetch(getHistoryDownloadUrl(entry.id), {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-      });
+      const res = await apiFetch(getHistoryDownloadUrl(entry.id));
       if (!res.ok) { toast.error("Fichier introuvable ou expiré."); return; }
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);

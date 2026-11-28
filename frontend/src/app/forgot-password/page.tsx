@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { Loader2, CheckCircle, Mail } from "lucide-react";
-import { API_BASE } from "@/lib/config";
+import { postAuth } from "@/lib/api-fetch";
 
 export default function ForgotPasswordPage() {
   const [email, setEmail] = useState("");
@@ -16,14 +16,10 @@ export default function ForgotPasswordPage() {
     setError("");
     setLoading(true);
     try {
-      await fetch(`${API_BASE}/api/auth/request-reset`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email }),
-      });
+      await postAuth("request-reset", { email });
       setSent(true);
-    } catch {
-      setError("Impossible de contacter le serveur. Réessayez dans quelques instants.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Réessayez dans quelques instants.");
     } finally {
       setLoading(false);
     }

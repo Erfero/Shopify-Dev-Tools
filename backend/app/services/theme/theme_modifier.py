@@ -34,7 +34,8 @@ PAGE MAPPING:
     Produit → bloc Icônes (4 icônes)   ← product_benefits[0..3].short_title
     Produit → bloc Témoignages (3)     ← mini_reviews[0..2].name / .text
     Produit → bloc description-faq    ← product_description / how_it_works / adoption
-    Image-with-text sections below fold ← advantages[3].title / .text (same for all)
+    Image avant/après                  ← advantages[3].title / .text
+    Image-with-text sections below fold ← advantages[4..6].title / .text
     Liste de comparaison              ← comparison (identique homepage)
     Spécifications                    ← specs (identique homepage)
     Icônes section                    ← benefits (identique homepage)
@@ -430,16 +431,11 @@ def apply_generated_texts(
         if _apply_homepage(ed, pf, hp, language, store_name):
             modified.add("templates/index.json")
 
-    # ── 3a. Fix product image-with-text via JSON write (must run BEFORE text surgery)
-    if hp:
-        if _fix_product_image_with_text(ed, pf, hp):
-            modified.add("templates/product.json")
-
-    # ── 3b. Fix accordion headings via JSON write (must run BEFORE text surgery)
-    if _fix_product_accordion_headings(ed, pf, language, target_gender, ai_ui=ai_ui):
+    # ── 3. Fix accordion headings via JSON write (must run BEFORE text surgery)
+    if _fix_product_accordion_headings(ed, pf, language, pp, ai_ui=ai_ui):
         modified.add("templates/product.json")
 
-    # ── 3c. Product page text surgery (needs hp for shared sections)
+    # ── 3b. Product page text surgery (needs hp for shared sections)
     if pp:
         if _apply_product_page(ed, pf, pp, hp, language, target_gender, delivery_delay, return_policy_days, ai_ui=ai_ui):
             modified.add("templates/product.json")
@@ -517,9 +513,15 @@ def _s(block: dict, key: str) -> str:
     return "" if val is None else str(val)
 
 
-def _rep(reps: list, field: str, old: str, new: str) -> None:
-    if new and old != new:
-        reps.append((field, old, new))
+def _rep(reps: list, settings: dict, field: str, new: str) -> None:
+    """Plan to write `new` into settings[field]. Fields the theme does not have are ignored."""
+    if new and field in settings and settings[field] != new:
+        reps.append((settings, field, new))
+
+
+def _settings(node: dict) -> dict:
+    """Settings of a section or block (the dict itself, never a copy)."""
+    return node.setdefault("settings", {})
 
 
 # ── Reviews: JSON injection (Avis Trustpilot + Avis) ─────────────────────────
@@ -577,7 +579,7 @@ def _inject_index_reviews(ed: Path, pf: dict, reviews: list, language: str, ai_u
     if found_sec is not None:
         # Update heading in existing section to match the selected language
         if found_sec.get("settings") is not None:
-            _h = _REVIEWS_HEADING.get(language) or ai_ui.get("reviews_heading") or _REVIEWS_HEADING["en"]
+            _h = _REVIEWS_HEADING.get(language[:2].lower()) or ai_ui.get("reviews_heading") or _REVIEWS_HEADING["en"]
             if _h:
                 found_sec["settings"]["heading"] = _h
         _fill_index_reviews_mixed_blocks(found_sec, reviews)
@@ -664,9 +666,9 @@ def _inject_into_template(
         # Also update the section heading in the right language
         if found_sec.get("settings") is not None:
             if section_type == "reviews-two":
-                _h = _REVIEWS_TWO_HEADING.get(language) or ai_ui.get("reviews_two_heading") or _REVIEWS_TWO_HEADING["en"]
+                _h = _REVIEWS_TWO_HEADING.get(language[:2].lower()) or ai_ui.get("reviews_two_heading") or _REVIEWS_TWO_HEADING["en"]
             else:
-                _h = _REVIEWS_HEADING.get(language) or ai_ui.get("reviews_heading") or _REVIEWS_HEADING["en"]
+                _h = _REVIEWS_HEADING.get(language[:2].lower()) or ai_ui.get("reviews_heading") or _REVIEWS_HEADING["en"]
             if _h:
                 found_sec["settings"]["heading"] = _h
         if section_type == "reviews":
@@ -730,7 +732,7 @@ def _make_review_section(
 
     if section_type == "reviews-two":
         settings = {
-            "heading": _REVIEWS_TWO_HEADING.get(language) or ai_ui.get("reviews_two_heading") or _REVIEWS_TWO_HEADING["en"],
+            "heading": _REVIEWS_TWO_HEADING.get(language[:2].lower()) or ai_ui.get("reviews_two_heading") or _REVIEWS_TWO_HEADING["en"],
             "heading_style": "1",
             "trustpilot_info": True,
             "rating": "4.8",
@@ -755,7 +757,7 @@ def _make_review_section(
         }
     else:  # reviews
         settings = {
-            "heading": _REVIEWS_HEADING.get(language) or ai_ui.get("reviews_heading") or _REVIEWS_HEADING["en"],
+            "heading": _REVIEWS_HEADING.get(language[:2].lower()) or ai_ui.get("reviews_heading") or _REVIEWS_HEADING["en"],
             "heading_style": "2",
             "enable_rating": True,
             "stars_style": "stars",
@@ -988,7 +990,7 @@ def _apply_homepage(ed: Path, pf: dict, hp: dict, language: str = "fr", store_na
     if not data:
         return False
 
-    reps: list[tuple[str, str, str]] = []
+    reps: list[tuple[dict, str, str]] = []
 
     _cta_map = {
         "fr": "Découvrez", "en": "Discover", "de": "Entdecken",
@@ -1005,7 +1007,7 @@ def _apply_homepage(ed: Path, pf: dict, hp: dict, language: str = "fr", store_na
     if banner:
         _, sec = banner
         for _, blk in _blocks_by_type(sec, "heading"):
-            _rep(reps, "heading", _s(blk, "heading"),
+            _rep(reps, _settings(blk), "heading",
                  _inline(hp.get("slogan", "")))
             break
 
@@ -1014,7 +1016,7 @@ def _apply_homepage(ed: Path, pf: dict, hp: dict, language: str = "fr", store_na
         for stype in ("banner", "rich-text", "image-with-text"):
             for _, sec in _sections_by_type(data, stype):
                 for _, blk in _blocks_by_type(sec, "button"):
-                    _rep(reps, "button_text", _s(blk, "button_text"), cta)
+                    _rep(reps, _settings(blk), "button_text", cta)
 
     # B — Texte enrichi 1: welcome (heading=inline_richtext, description=richtext)
     _welcome_titles = {
@@ -1039,10 +1041,10 @@ def _apply_homepage(ed: Path, pf: dict, hp: dict, language: str = "fr", store_na
     if rich:
         _, sec = rich[0]
         for _, blk in _blocks_by_type(sec, "heading"):
-            _rep(reps, "heading", _s(blk, "heading"), _welcome_title)
+            _rep(reps, _settings(blk), "heading", _welcome_title)
             break
         for _, blk in _blocks_by_type(sec, "text"):
-            _rep(reps, "description", _s(blk, "description"),
+            _rep(reps, _settings(blk), "description",
                  _sanitize_richtext(hp.get("welcome", {}).get("text", "")))
             break
 
@@ -1055,139 +1057,144 @@ def _apply_homepage(ed: Path, pf: dict, hp: dict, language: str = "fr", store_na
         for i, (_, blk) in enumerate(_blocks_by_type(sec, "icon")):
             if i >= len(benefits):
                 break
-            _rep(reps, "heading", _s(blk, "heading"),
+            _rep(reps, _settings(blk), "heading",
                  benefits[i].get("title", ""))
-            _rep(reps, "description", _s(blk, "description"),
+            _rep(reps, _settings(blk), "description",
                  _inline(benefits[i].get("text", "")))
 
-    # D — Image avec texte 1 & 2: advantages[0] and advantages[1]
-    # heading=inline_richtext, description=richtext
-    advantages = hp.get("advantages", [])
+    # D — Image avec texte 1 & 2: advantages[0] and [1]; texte enrichi 2: advantages[2];
+    # more sections than that receive [3..6]. heading=inline_richtext, description=richtext
+    ideas = _distinct_advantages(hp, [0, 1, 2, 3, 4, 5, 6])
     iwt = _sections_by_type(data, "image-with-text")
-    for i, (_, sec) in enumerate(iwt[:2]):
-        if i >= len(advantages):
-            break
-        for _, blk in _blocks_by_type(sec, "heading"):
-            _rep(reps, "heading", _s(blk, "heading"),
-                 _inline(advantages[i].get("title", "")))
-            break
-        for _, blk in _blocks_by_type(sec, "text"):
-            _rep(reps, "description", _s(blk, "description"),
-                 _sanitize_richtext(advantages[i].get("text", "")))
-            break
+    slots = iwt[:2] + rich[1:2] + iwt[2:] + rich[2:]
+    for (_, sec), adv in zip(slots, ideas):
+        _write_advantage(reps, sec, adv)
 
     # E — Liste de comparaison: comparison
     # section heading=plain, description=inline_richtext; bullet title=plain, tooltip=inline
     comparison = hp.get("comparison", {})
     for _, sec in _sections_by_type(data, "comparaison-list"):
         s = sec.get("settings", {})
-        _rep(reps, "heading", str(s.get("heading", "")),
+        _rep(reps, s, "heading",
              comparison.get("title", ""))
-        _rep(reps, "description", str(s.get("description", "")),
+        _rep(reps, s, "description",
              _inline(comparison.get("description", "")))
         items = comparison.get("items", [])
         for i, (_, blk) in enumerate(_blocks_by_type(sec, "bullet")):
             if i >= len(items):
                 break
-            _rep(reps, "title",   _s(blk, "title"),
+            _rep(reps, _settings(blk), "title",
                  items[i].get("feature", ""))
-            _rep(reps, "tooltip", _s(blk, "tooltip"),
+            _rep(reps, _settings(blk), "tooltip",
                  _inline(items[i].get("tooltip", "")))
-
-    # D (cont.) — Texte enrichi 2: advantages[2]
-    if len(rich) > 1 and len(advantages) > 2:
-        _, sec = rich[1]
-        for _, blk in _blocks_by_type(sec, "heading"):
-            _rep(reps, "heading", _s(blk, "heading"),
-                 _inline(advantages[2].get("title", "")))
-            break
-        for _, blk in _blocks_by_type(sec, "text"):
-            _rep(reps, "description", _s(blk, "description"),
-                 _sanitize_richtext(advantages[2].get("text", "")))
-            break
 
     # F — Spécifications: specs
     # section heading=plain; spec heading=plain, description=inline_richtext
     specs = hp.get("specs", {})
     for _, ssec in _sections_by_type(data, "specs"):
-        _rep(reps, "heading",
-             str(ssec.get("settings", {}).get("heading", "")),
+        _rep(reps, _settings(ssec), "heading",
              specs.get("title", ""))
         spec_items = specs.get("items", [])
         for i, (_, blk) in enumerate(_blocks_by_type(ssec, "spec")):
             if i >= len(spec_items):
                 break
-            _rep(reps, "heading", _s(blk, "heading"),
+            _rep(reps, _settings(blk), "heading",
                  spec_items[i].get("title", ""))
-            _rep(reps, "description", _s(blk, "description"),
+            _rep(reps, _settings(blk), "description",
                  _inline(spec_items[i].get("description", "")))
 
-    return apply_replacements(ed / rel, reps) > 0
+    return apply_replacements(ed / rel, data, reps) > 0
 
 
-# ── Product page: JSON write for image-with-text (encoding-safe) ──────────────
+# ── Product page: third accordion title ───────────────────────────────────────
 
-def _fix_product_image_with_text(ed: Path, pf: dict, hp: dict) -> bool:
-    """Apply advantages[4] into image-before-after section via text surgery.
+_THIRD_ACCORDION_FALLBACK = {
+    "fr": "Pourquoi le choisir ?",
+    "en": "Why choose it?",
+    "de": "Warum dieses Produkt?",
+    "es": "¿Por qué elegirlo?",
+    "pt": "Por que escolher?",
+    "it": "Perché sceglierlo?",
+    "nl": "Waarom kiezen?",
+    "da": "Hvorfor vælge det?",
+    "sv": "Varför välja den?",
+    "no": "Hvorfor velge det?",
+    "fi": "Miksi valita tämä?",
+    "pl": "Dlaczego warto?",
+    "ru": "Почему стоит выбрать?",
+}
 
-    Uses text surgery (not JSON write) to preserve the file format bit-for-bit.
-    Updates pf cache after surgery so subsequent text surgery sees updated values.
+
+def _third_accordion_heading(pp: dict, lang2: str) -> str:
+    """Title of the ingredients / features accordion.
+
+    A "+5000 people adopted it" style title is never used: the accordion talks about the product.
     """
-    rel = "templates/product.json"
-    entry = pf.get(rel)
-    if not entry:
-        return False
+    heading = _inline(pp.get("adoption", {}).get("heading", ""))
+    if heading and not re.search(r"\+\s?\d|\d{3,}", heading):
+        return heading
+    return _THIRD_ACCORDION_FALLBACK.get(lang2, _THIRD_ACCORDION_FALLBACK["en"])
 
-    data, _, _ = entry
+
+_ACCORDION_HEADINGS = {
+    "fr": ("Description", "Comment ça marche ?"),
+    "en": ("Description", "How does it work?"),
+    "de": ("Beschreibung", "Wie funktioniert es?"),
+    "es": ("Descripción", "¿Cómo funciona?"),
+    "pt": ("Descrição", "Como funciona?"),
+    "it": ("Descrizione", "Come funziona?"),
+    "nl": ("Beschrijving", "Hoe werkt het?"),
+    "da": ("Beskrivelse", "Hvordan virker det?"),
+    "sv": ("Beskrivning", "Hur fungerar det?"),
+    "no": ("Beskrivelse", "Hvordan fungerer det?"),
+    "fi": ("Kuvaus", "Miten se toimii?"),
+    "pl": ("Opis", "Jak to działa?"),
+    "ru": ("Описание", "Как это работает?"),
+}
+
+
+def _accordion_headings(pp: dict, language: str, ai_ui: dict) -> tuple[str, str, str]:
+    """Titles of the three product accordions: description, how it works, ingredients/features."""
+    lang2 = language[:2].lower()
+    if lang2 in _ACCORDION_HEADINGS:
+        h1, h2 = _ACCORDION_HEADINGS[lang2]
+    else:
+        h1 = ai_ui.get("accordion_description") or _ACCORDION_HEADINGS["en"][0]
+        h2 = ai_ui.get("accordion_how_it_works") or _ACCORDION_HEADINGS["en"][1]
+    return h1, h2, _third_accordion_heading(pp, lang2)
+
+
+# ── Advantages: one different idea per section ────────────────────────────────
+
+def _distinct_advantages(hp: dict, order: list[int]) -> list[dict]:
+    """Advantages in the given order, without two sharing a title or a text."""
     advantages = hp.get("advantages", [])
-    if len(advantages) <= 4:
-        return False
+    seen: set[str] = set()
+    result = []
+    for i in order:
+        if i >= len(advantages):
+            continue
+        title, text = (
+            re.sub(r"<[^>]+>|\W", "", advantages[i].get(k, "")).lower() for k in ("title", "text")
+        )
+        if not title or title in seen or (text and text in seen):
+            continue
+        seen.update(x for x in (title, text) if x)
+        result.append(advantages[i])
+    return result
 
-    adv = advantages[4]  # avantage 5 — même que image-with-text #1
-    title = _inline(adv.get("title", ""))
-    text = _sanitize_richtext(adv.get("text", ""))
 
-    if not title and not text:
-        return False
-
-    reps: list[tuple[str, str, str]] = []
-    for _, sec in _sections_by_type(data, "image-before-after"):
-        for _, blk in _blocks_by_type(sec, "heading"):
-            s = blk.get("settings", {})
-            old_h = str(s.get("heading", ""))
-            if old_h != title and title:
-                reps.append(("heading", old_h, title))
-            break
-        for _, blk in _blocks_by_type(sec, "text"):
-            s = blk.get("settings", {})
-            old_d = str(s.get("description", ""))
-            if old_d != text and text:
-                reps.append(("description", old_d, text))
-            break
-        break  # Only first image-before-after section
-
-    if not reps:
-        return False
-
-    file_path = ed / rel
-    n = apply_replacements(file_path, reps)
-
-    if n:
-        # Refresh in-memory cache so subsequent text surgery sees new values
-        from app.utils.json_handler import read_theme_json, detect_json_format
-        try:
-            new_data, new_comment = read_theme_json(file_path)
-            new_compact = detect_json_format(file_path)
-            pf[rel] = (new_data, new_comment, new_compact)
-        except Exception:
-            pass
-
-    return n > 0
+def _write_advantage(reps: list, sec: dict, adv: dict) -> None:
+    """Write one advantage into a section made of heading + text blocks."""
+    for _, blk in _blocks_by_type(sec, "heading")[:1]:
+        _rep(reps, _settings(blk), "heading", _inline(adv.get("title", "")))
+    for _, blk in _blocks_by_type(sec, "text")[:1]:
+        _rep(reps, _settings(blk), "description", _sanitize_richtext(adv.get("text", "")))
 
 
 # ── Product page: JSON write for accordion headings (encoding-safe) ───────────
 
-def _fix_product_accordion_headings(ed: Path, pf: dict, language: str = "fr", target_gender: str = "femme", ai_ui: dict = {}) -> bool:
+def _fix_product_accordion_headings(ed: Path, pf: dict, language: str = "fr", pp: dict = {}, ai_ui: dict = {}) -> bool:
     """Set fixed accordion headings in description-faq block via text surgery.
 
     Uses text surgery (not JSON write) to preserve the file format bit-for-bit.
@@ -1201,41 +1208,14 @@ def _fix_product_accordion_headings(ed: Path, pf: dict, language: str = "fr", ta
 
     data, comment, is_compact = entry
 
-    _lang2 = language[:2].lower()
-    _gender_plural = {
-        "homme": {"fr": "hommes", "en": "men", "de": "Männer", "da": "mænd", "sv": "män", "no": "menn", "fi": "miehiä", "es": "hombres", "pt": "homens", "it": "uomini", "nl": "mannen", "pl": "mężczyzn", "ru": "мужчин"},
-        "mixte": {"fr": "personnes", "en": "people", "de": "Personen", "da": "personer", "sv": "personer", "no": "personer", "fi": "henkilöä", "es": "personas", "pt": "pessoas", "it": "persone", "nl": "mensen", "pl": "osób", "ru": "человек"},
-    }.get(target_gender.lower(), {"fr": "femmes", "en": "women", "de": "Frauen", "da": "kvinder", "sv": "kvinnor", "no": "kvinner", "fi": "naista", "es": "mujeres", "pt": "mulheres", "it": "donne", "nl": "vrouwen", "pl": "kobiet", "ru": "женщин"})
-    _plural = _gender_plural.get(_lang2, _gender_plural["en"])
-    _fixed = {
-        "fr": ("Description", "Comment ça marche ?", f"+9860 {_plural} l'ont déjà adopté !"),
-        "en": ("Description", "How does it work?", f"+9860 {_plural} have already adopted it!"),
-        "de": ("Beschreibung", "Wie funktioniert es?", f"+9860 {_plural} haben es bereits übernommen!"),
-        "es": ("Descripción", "¿Cómo funciona?", f"+9860 {_plural} ya lo han adoptado!"),
-        "pt": ("Descrição", "Como funciona?", f"+9860 {_plural} já adotaram!"),
-        "it": ("Descrizione", "Come funziona?", f"+9860 {_plural} lo hanno già adottato!"),
-        "nl": ("Beschrijving", "Hoe werkt het?", f"+9860 {_plural} hebben het al overgenomen!"),
-        "da": ("Beskrivelse", "Hvordan virker det?", f"+9860 {_plural} har allerede taget det til sig!"),
-        "sv": ("Beskrivning", "Hur fungerar det?", f"+9860 {_plural} har redan antagit det!"),
-        "no": ("Beskrivelse", "Hvordan fungerer det?", f"+9860 {_plural} har allerede tatt det i bruk!"),
-        "fi": ("Kuvaus", "Miten se toimii?", f"+9860 {_plural} on jo ottanut sen käyttöön!"),
-        "pl": ("Opis", "Jak to działa?", f"+9860 {_plural} już to przyjęło!"),
-        "ru": ("Описание", "Как это работает?", f"+9860 {_plural} уже попробовали!"),
-    }
-    _fixed_tuple = _fixed.get(_lang2)
-    if _fixed_tuple:
-        h1, h2, h3 = _fixed_tuple
-    else:
-        h1 = ai_ui.get("accordion_description") or _fixed["en"][0]
-        h2 = ai_ui.get("accordion_how_it_works") or _fixed["en"][1]
-        h3 = _fixed["en"][2]  # dynamic plural form, no ai_ui key for it
+    h1, h2, h3 = _accordion_headings(pp, language, ai_ui)
 
     main = _section_by_type(data, "main-product")
     if not main:
         return False
     _, msec = main
 
-    reps: list[tuple[str, str, str]] = []
+    reps: list[tuple[dict, str, str]] = []
     # Try all description block type names used across Story theme variants
     _desc_blocks = (
         _blocks_by_type(msec, "description-faq")
@@ -1268,28 +1248,10 @@ def _fix_product_accordion_headings(ed: Path, pf: dict, language: str = "fr", ta
 
         # All fields exist — use text surgery to update headings
         for key, val in [("heading1", h1), ("heading2", h2), ("heading3", h3)]:
-            old = str(s.get(key, ""))
-            if old != val:
-                reps.append((key, old, val))
+            _rep(reps, s, key, val)
         break
 
-    if not reps:
-        return False
-
-    file_path = ed / rel
-    n = apply_replacements(file_path, reps)
-
-    if n:
-        # Refresh in-memory cache so subsequent text surgery sees new values
-        from app.utils.json_handler import read_theme_json, detect_json_format
-        try:
-            new_data, new_comment = read_theme_json(file_path)
-            new_compact = detect_json_format(file_path)
-            pf[rel] = (new_data, new_comment, new_compact)
-        except Exception:
-            pass
-
-    return n > 0
+    return apply_replacements(ed / rel, data, reps) > 0
 
 
 # ── Product page ──────────────────────────────────────────────────────────────
@@ -1301,7 +1263,7 @@ def _apply_product_page(ed: Path, pf: dict, pp: dict, hp: dict, language: str = 
     if not data:
         return False
 
-    reps: list[tuple[str, str, str]] = []
+    reps: list[tuple[dict, str, str]] = []
 
     main = _section_by_type(data, "main-product")
     if not main:
@@ -1314,8 +1276,7 @@ def _apply_product_page(ed: Path, pf: dict, pp: dict, hp: dict, language: str = 
         s = blk.get("settings", {})
         for i, pb in enumerate(product_benefits[:4], 1):
             title = pb.get("short_title", "")
-            _rep(reps, f"icon_{i}_text",
-                 str(s.get(f"icon_{i}_text", "")),
+            _rep(reps, s, f"icon_{i}_text",
                  f"<strong>{title}</strong>" if title else "")
         break  # Only first icon-with-text block
 
@@ -1324,41 +1285,14 @@ def _apply_product_page(ed: Path, pf: dict, pp: dict, hp: dict, language: str = 
     for _, blk in _blocks_by_type(msec, "review"):
         s = blk.get("settings", {})
         for i, r in enumerate(mini_reviews[:3], 1):
-            _rep(reps, f"heading{i}", str(s.get(f"heading{i}", "")),
+            _rep(reps, s, f"heading{i}",
                  r.get("name", ""))
-            _rep(reps, f"text{i}", str(s.get(f"text{i}", "")),
+            _rep(reps, s, f"text{i}",
                  r.get("text", ""))
         break
 
-    # Fixed accordion headings by language
     _lang = language[:2].lower()
-    _gender_plural = {
-        "homme": {"fr": "hommes", "en": "men", "de": "Männer", "da": "mænd", "sv": "män", "no": "menn", "fi": "miehiä", "es": "hombres", "pt": "homens", "it": "uomini", "nl": "mannen", "pl": "mężczyzn", "ru": "мужчин"},
-        "mixte": {"fr": "personnes", "en": "people", "de": "Personen", "da": "personer", "sv": "personer", "no": "personer", "fi": "henkilöä", "es": "personas", "pt": "pessoas", "it": "persone", "nl": "mensen", "pl": "osób", "ru": "человек"},
-    }.get(target_gender.lower(), {"fr": "femmes", "en": "women", "de": "Frauen", "da": "kvinder", "sv": "kvinnor", "no": "kvinner", "fi": "naista", "es": "mujeres", "pt": "mulheres", "it": "donne", "nl": "vrouwen", "pl": "kobiet", "ru": "женщин"})
-    _plural = _gender_plural.get(_lang, _gender_plural["en"])
-    _fixed_headings = {
-        "fr": ("Description", "Comment ça marche ?", f"+9860 {_plural} l'ont déjà adopté !"),
-        "en": ("Description", "How does it work?", f"+9860 {_plural} have already adopted it!"),
-        "de": ("Beschreibung", "Wie funktioniert es?", f"+9860 {_plural} haben es bereits übernommen!"),
-        "da": ("Beskrivelse", "Hvordan virker det?", f"+9860 {_plural} har allerede brugt det!"),
-        "sv": ("Beskrivning", "Hur fungerar det?", f"+9860 {_plural} har redan använt det!"),
-        "no": ("Beskrivelse", "Hvordan fungerer det?", f"+9860 {_plural} har allerede brukt det!"),
-        "fi": ("Kuvaus", "Miten se toimii?", f"+9860 {_plural} on jo käyttänyt sitä!"),
-        "es": ("Descripción", "¿Cómo funciona?", f"+9860 {_plural} ya lo han adoptado!"),
-        "pt": ("Descrição", "Como funciona?", f"+9860 {_plural} já adotaram!"),
-        "it": ("Descrizione", "Come funziona?", f"+9860 {_plural} lo hanno già adottato!"),
-        "nl": ("Beschrijving", "Hoe werkt het?", f"+9860 {_plural} hebben het al overgenomen!"),
-        "pl": ("Opis", "Jak to działa?", f"+9860 {_plural} już to wypróbowało!"),
-        "ru": ("Описание", "Как это работает?", f"+9860 {_plural} уже попробовали!"),
-    }
-    _fh_tuple = _fixed_headings.get(_lang)
-    if _fh_tuple:
-        h1, h2, h3 = _fh_tuple
-    else:
-        h1 = ai_ui.get("accordion_description") or _fixed_headings["en"][0]
-        h2 = ai_ui.get("accordion_how_it_works") or _fixed_headings["en"][1]
-        h3 = _fixed_headings["en"][2]  # dynamic plural form, no ai_ui key for it
+    h1, h2, h3 = _accordion_headings(pp, language, ai_ui)
 
     # C/D/E — Bloc description-faq (also description-text in Basic, description in Sylys)
     _desc_blks = (
@@ -1369,25 +1303,19 @@ def _apply_product_page(ed: Path, pf: dict, pp: dict, hp: dict, language: str = 
     for _, blk in _desc_blks:
         s = blk.get("settings", {})
         # heading1 = "Description" (fixe)
-        _rep(reps, "heading1", str(s.get("heading1", "")), h1)
+        _rep(reps, s, "heading1", h1)
         if pp.get("product_description"):
-            _rep(reps, "text1", str(s.get("text1", "")),
+            _rep(reps, s, "text1",
                  _sanitize_richtext(pp["product_description"].get("text", "")))
         # heading2 = "Comment ça marche ?" (fixe)
-        _rep(reps, "heading2", str(s.get("heading2", "")), h2)
+        _rep(reps, s, "heading2", h2)
         if pp.get("how_it_works"):
-            _rep(reps, "text2", str(s.get("text2", "")),
+            _rep(reps, s, "text2",
                  _sanitize_richtext(pp["how_it_works"].get("text", "")))
-        # heading3: "Nos ingrédients" for natural products, social proof otherwise
-        _adoption_heading = pp.get("adoption", {}).get("heading", "")
-        _is_ingredients = any(
-            kw in _adoption_heading.lower()
-            for kw in ["ingr", "zutat", "ingredi"]
-        )
-        _h3_effective = _adoption_heading if _is_ingredients else h3
-        _rep(reps, "heading3", str(s.get("heading3", "")), _h3_effective)
+        # heading3 = ingredients or features of the product
+        _rep(reps, s, "heading3", h3)
         if pp.get("adoption"):
-            _rep(reps, "text3", str(s.get("text3", "")),
+            _rep(reps, s, "text3",
                  _sanitize_richtext(pp["adoption"].get("text", "")))
         # D4 — Delivery accordion (heading4 / text4) — hardcoded multilingual
         _delivery_h4 = {
@@ -1433,8 +1361,8 @@ def _apply_product_page(ed: Path, pf: dict, pp: dict, hp: dict, language: str = 
             _t4_raw = _delivery_t4_tpl.get(_lang, _delivery_t4_tpl["en"]).format(
                 d=delivery_delay or "3-5 jours", r=return_policy_days or "30"
             )
-        _rep(reps, "heading4", str(s.get("heading4", "")), _h4)
-        _rep(reps, "text4", str(s.get("text4", "")), _sanitize_richtext(_t4_raw))
+        _rep(reps, s, "heading4", _h4)
+        _rep(reps, s, "text4", _sanitize_richtext(_t4_raw))
         break
 
     # D5 — Delivery estimation block labels (hardcoded multilingual)
@@ -1455,63 +1383,49 @@ def _apply_product_page(ed: Path, pf: dict, pp: dict, hp: dict, language: str = 
         "pt": "Entrega", "it": "Consegna", "nl": "Levering", "pl": "Dostawa", "ru": "Доставка",
     }
     for _, blk in _blocks_by_type(msec, "delivery_estimation"):
-        _rep(reps, "today_info", _s(blk, "today_info"), _today_l.get(_lang) or ai_ui.get("delivery_today") or _today_l["en"])
-        _rep(reps, "ready_info", _s(blk, "ready_info"), _ready_l.get(_lang) or ai_ui.get("delivery_ready") or _ready_l["en"])
-        _rep(reps, "delivered_info", _s(blk, "delivered_info"), _delivered_l.get(_lang) or ai_ui.get("delivery_delivered") or _delivered_l["en"])
+        _rep(reps, _settings(blk), "today_info", _today_l.get(_lang) or ai_ui.get("delivery_today") or _today_l["en"])
+        _rep(reps, _settings(blk), "ready_info", _ready_l.get(_lang) or ai_ui.get("delivery_ready") or _ready_l["en"])
+        _rep(reps, _settings(blk), "delivered_info", _delivered_l.get(_lang) or ai_ui.get("delivery_delivered") or _delivered_l["en"])
         break
 
-    # F — Image-with-text sections (3 sections, each gets a different advantage):
-    #   image-with-text #1 ← advantages[4]  (5e avantage vendeur)
-    #   image-with-text #2 ← advantages[5]  (6e avantage vendeur)
-    #   image-with-text #3 ← advantages[6]  (7e avantage vendeur)
-    # Note: advantages[3] is handled by _fix_product_image_with_text → image-before-after
-    advantages = hp.get("advantages", [])
-    iwt_sections = _sections_by_type(data, "image-with-text")
-    for i, (_, sec) in enumerate(iwt_sections):
-        adv_index = 4 + i  # advantages[4], [5], [6]
-        if adv_index >= len(advantages):
-            break
-        adv = advantages[adv_index]
-        for _, blk in _blocks_by_type(sec, "heading"):
-            _rep(reps, "heading", _s(blk, "heading"),
-                 _inline(adv.get("title", "")))
-            break
-        for _, blk in _blocks_by_type(sec, "text"):
-            _rep(reps, "description", _s(blk, "description"),
-                 _sanitize_richtext(adv.get("text", "")))
-            break
+    # F — Image avant/après et image avec texte : une idée différente par section.
+    # advantages[3] is written for the before/after section, [4..6] for the others;
+    # [0..2] (homepage) are only used when the theme has more sections than that.
+    ideas = _distinct_advantages(hp, [3, 4, 5, 6, 0, 1, 2])
+    picture_sections = _sections_by_type(data, "image-before-after") + _sections_by_type(data, "image-with-text")
+    for (_, sec), adv in zip(picture_sections, ideas):
+        _write_advantage(reps, sec, adv)
 
     # G — Liste de comparaison (same as homepage)
     comparison = hp.get("comparison", {})
     for _, sec in _sections_by_type(data, "comparaison-list"):
         s = sec.get("settings", {})
-        _rep(reps, "heading", str(s.get("heading", "")),
+        _rep(reps, s, "heading",
              comparison.get("title", ""))
-        _rep(reps, "description", str(s.get("description", "")),
+        _rep(reps, s, "description",
              _inline(comparison.get("description", "")))
         items = comparison.get("items", [])
         for i, (_, blk) in enumerate(_blocks_by_type(sec, "bullet")):
             if i >= len(items):
                 break
-            _rep(reps, "title",   _s(blk, "title"),
+            _rep(reps, _settings(blk), "title",
                  items[i].get("feature", ""))
-            _rep(reps, "tooltip", _s(blk, "tooltip"),
+            _rep(reps, _settings(blk), "tooltip",
                  _inline(items[i].get("tooltip", "")))
 
     # H — Spécifications: product_specs (spécifiques au produit, différentes de la homepage)
     # Fallback sur hp.get("specs") si product_specs absent (rétrocompat)
     product_specs = pp.get("product_specs") or hp.get("specs", {})
     for _, ssec in _sections_by_type(data, "specs"):
-        _rep(reps, "heading",
-             str(ssec.get("settings", {}).get("heading", "")),
+        _rep(reps, _settings(ssec), "heading",
              product_specs.get("title", ""))
         spec_items = product_specs.get("items", [])
         for i, (_, blk) in enumerate(_blocks_by_type(ssec, "spec")):
             if i >= len(spec_items):
                 break
-            _rep(reps, "heading", _s(blk, "heading"),
+            _rep(reps, _settings(blk), "heading",
                  spec_items[i].get("title", ""))
-            _rep(reps, "description", _s(blk, "description"),
+            _rep(reps, _settings(blk), "description",
                  _inline(spec_items[i].get("description", "")))
 
     # I — Icônes section below fold (same benefits as homepage)
@@ -1520,9 +1434,9 @@ def _apply_product_page(ed: Path, pf: dict, pp: dict, hp: dict, language: str = 
         for i, (_, blk) in enumerate(_blocks_by_type(isec, "icon")):
             if i >= len(benefits):
                 break
-            _rep(reps, "heading", _s(blk, "heading"),
+            _rep(reps, _settings(blk), "heading",
                  benefits[i].get("title", ""))
-            _rep(reps, "description", _s(blk, "description"),
+            _rep(reps, _settings(blk), "description",
                  _inline(benefits[i].get("text", "")))
 
     # J — Static section headings: marquee-logo, ugc (hardcoded multilingual)
@@ -1549,11 +1463,11 @@ def _apply_product_page(ed: Path, pf: dict, pp: dict, hp: dict, language: str = 
         "ru": "Они использовали наш продукт и довольны",
     }
     for _, sec in _sections_by_type(data, "marquee-logo"):
-        _rep(reps, "heading", str(sec.get("settings", {}).get("heading", "")),
+        _rep(reps, _settings(sec), "heading",
              _marquee_h.get(_lang) or ai_ui.get("marquee_heading") or _marquee_h["en"])
     for _, sec in _sections_by_type(data, "ugc"):
-        _rep(reps, "heading", str(sec.get("settings", {}).get("heading", "")),
-             _ugc_h.get(_lang) or ai_ui.get("ugc_heading") or _ugc_h["en"])
+        _rep(reps, _settings(sec), "heading",
+             pp.get("ugc_heading") or _ugc_h.get(_lang) or ai_ui.get("ugc_heading") or _ugc_h["en"])
 
     # K — main-product: product tagline, delivery promo, buy button (hardcoded multilingual)
     _tagline = {
@@ -1594,15 +1508,14 @@ def _apply_product_page(ed: Path, pf: dict, pp: dict, hp: dict, language: str = 
         "ru": "КУПИТЕ СЕЙЧАС",
     }
     for i, (_, blk) in enumerate(_blocks_by_type(msec, "text")):
-        old_text = _s(blk, "text")
         if i == 0:
-            _rep(reps, "text", old_text, _tagline.get(_lang) or ai_ui.get("product_tagline") or _tagline["en"])
+            _rep(reps, _settings(blk), "text", _inline(pp.get("tagline", "")) or _tagline.get(_lang) or ai_ui.get("product_tagline") or _tagline["en"])
         elif i == 1:
-            _rep(reps, "text", old_text, _promo.get(_lang) or ai_ui.get("delivery_promo") or _promo["en"])
+            _rep(reps, _settings(blk), "text", _promo.get(_lang) or ai_ui.get("delivery_promo") or _promo["en"])
     for _, blk in _blocks_by_type(msec, "buy_buttons"):
-        _rep(reps, "button_text", _s(blk, "button_text"), _btn_text.get(_lang) or ai_ui.get("buy_button") or _btn_text["en"])
+        _rep(reps, _settings(blk), "button_text", _btn_text.get(_lang) or ai_ui.get("buy_button") or _btn_text["en"])
 
-    return apply_replacements(ed / rel, reps) > 0
+    return apply_replacements(ed / rel, data, reps) > 0
 
 
 # ── FAQ (both pages) ──────────────────────────────────────────────────────────
@@ -1616,24 +1529,23 @@ def _apply_faq(ed: Path, pf: dict, rel: str, faq_data: dict) -> bool:
     if not data:
         return False
 
-    reps: list[tuple[str, str, str]] = []
+    reps: list[tuple[dict, str, str]] = []
     faq = faq_data.get("faq", {})
     heading = faq.get("title", "")
     questions = faq.get("items", [])
 
     for _, sec in _sections_by_type(data, "collapsible-content"):
         if heading:
-            _rep(reps, "heading",
-                 str(sec.get("settings", {}).get("heading", "")), heading)
+            _rep(reps, _settings(sec), "heading", heading)
         for i, (_, blk) in enumerate(_blocks_by_type(sec, "collapsible_row")):
             if i >= len(questions):
                 break
-            _rep(reps, "heading", _s(blk, "heading"),
+            _rep(reps, _settings(blk), "heading",
                  questions[i].get("question", ""))
-            _rep(reps, "row_content", _s(blk, "row_content"),
+            _rep(reps, _settings(blk), "row_content",
                  questions[i].get("answer", ""))
 
-    return apply_replacements(ed / rel, reps) > 0
+    return apply_replacements(ed / rel, data, reps) > 0
 
 
 # ── Story page ────────────────────────────────────────────────────────────────
@@ -1644,25 +1556,25 @@ def _apply_story_page(ed: Path, pf: dict, story: dict) -> bool:
     if not data:
         return False
 
-    reps: list[tuple[str, str, str]] = []
+    reps: list[tuple[dict, str, str]] = []
     tl = _section_by_type(data, "timeline")
     if not tl:
         return False
     _, sec = tl
     s = sec.get("settings", {})
 
-    _rep(reps, "heading",    str(s.get("heading", "")),    story.get("page_heading", ""))
-    _rep(reps, "subheading", str(s.get("subheading", "")), story.get("page_subheading", ""))
+    _rep(reps, s, "heading",    story.get("page_heading", ""))
+    _rep(reps, s, "subheading", story.get("page_subheading", ""))
 
     events = story.get("timeline_events", [])
     for i, (_, blk) in enumerate(_blocks_by_type(sec, "timeline_event")):
         if i >= len(events):
             break
-        _rep(reps, "subheading", _s(blk, "subheading"), events[i].get("year", ""))
-        _rep(reps, "heading",    _s(blk, "heading"),    events[i].get("heading", ""))
-        _rep(reps, "text",       _s(blk, "text"),       events[i].get("text", ""))
+        _rep(reps, _settings(blk), "subheading", events[i].get("year", ""))
+        _rep(reps, _settings(blk), "heading",    events[i].get("heading", ""))
+        _rep(reps, _settings(blk), "text",       events[i].get("text", ""))
 
-    return apply_replacements(ed / rel, reps) > 0
+    return apply_replacements(ed / rel, data, reps) > 0
 
 
 # ── Tracking page ─────────────────────────────────────────────────────────────
@@ -1699,22 +1611,21 @@ def _apply_tracking_page(ed: Path, pf: dict, language: str = "fr", ai_ui: dict =
         button = ai_ui.get("tracking_button") or _texts["en"][2]
         track = ai_ui.get("tracking_label") or _texts["en"][3]
 
-    reps: list[tuple[str, str, str]] = []
+    reps: list[tuple[dict, str, str]] = []
 
     for _, sec in data.get("sections", {}).items():
         if sec.get("type") != "main-tracking":
             continue
         s = sec.get("settings", {})
-        _rep(reps, "heading",     str(s.get("heading", "")),     heading)
-        _rep(reps, "description", str(s.get("description", "")), description)
-        _rep(reps, "button_text", str(s.get("button_text", "")), button)
-        _rep(reps, "track",       str(s.get("track", "")),       track)
+        _rep(reps, s, "heading",     heading)
+        _rep(reps, s, "description", description)
+        _rep(reps, s, "button_text", button)
+        _rep(reps, s, "track",       track)
         # Subheading toujours vide — _rep ignore new="", utiliser append direct
-        old_subheading = str(s.get("subheading", ""))
-        if old_subheading:
-            reps.append(("subheading", old_subheading, ""))
+        if s.get("subheading"):
+            reps.append((s, "subheading", ""))
 
-    return apply_replacements(ed / rel, reps) > 0
+    return apply_replacements(ed / rel, data, reps) > 0
 
 
 # ── Contact page ───────────────────────────────────────────────────────────────
@@ -1749,20 +1660,19 @@ def _apply_contact_page(ed: Path, pf: dict, language: str = "fr", ai_ui: dict = 
         order_number = ai_ui.get("contact_order_number") or _texts["en"][0]
         button_text = ai_ui.get("contact_send") or _texts["en"][1]
 
-    reps: list[tuple[str, str, str]] = []
+    reps: list[tuple[dict, str, str]] = []
 
     for _, sec in data.get("sections", {}).items():
         if sec.get("type") != "contact-form":
             continue
         s = sec.get("settings", {})
         # Vider la description (cas spécial : new="" ignoré par _rep)
-        old_desc = str(s.get("description", ""))
-        if old_desc:
-            reps.append(("description", old_desc, ""))
-        _rep(reps, "order_number", str(s.get("order_number", "")), order_number)
-        _rep(reps, "button_text",  str(s.get("button_text", "")),  button_text)
+        if s.get("description"):
+            reps.append((s, "description", ""))
+        _rep(reps, s, "order_number", order_number)
+        _rep(reps, s, "button_text",  button_text)
 
-    return apply_replacements(ed / rel, reps) > 0
+    return apply_replacements(ed / rel, data, reps) > 0
 
 
 # ── Header ────────────────────────────────────────────────────────────────────
@@ -1773,7 +1683,7 @@ def _apply_header(ed: Path, pf: dict, gt: dict, language: str = "fr", ai_ui: dic
     if not data:
         return False
 
-    reps: list[tuple[str, str, str]] = []
+    reps: list[tuple[dict, str, str]] = []
     header = gt.get("header", {})
 
     _lang2 = language[:2].lower()
@@ -1801,7 +1711,7 @@ def _apply_header(ed: Path, pf: dict, gt: dict, language: str = "fr", ai_ui: dic
             btype = blk.get("type", "")
             # announcement-fade and plain announcement are used by some themes instead of announcement-timer
             if btype in ("announcement-timer", "announcement-fade", "announcement"):
-                _rep(reps, "text", _s(blk, "text"), _inline(_timer_text))
+                _rep(reps, _settings(blk), "text", _inline(_timer_text))
             elif btype == "announcement-marquee":
                 _marquee_texts = {
                     "fr": "PLUS DE 9860 PERSONNES NOUS RECOMMANDENT",
@@ -1818,10 +1728,10 @@ def _apply_header(ed: Path, pf: dict, gt: dict, language: str = "fr", ai_ui: dic
                     "pl": "PONAD 9860 OSÓB NAS POLECA",
                     "ru": "БОЛЕЕ 9860 ЧЕЛОВЕК РЕКОМЕНДУЮТ НАС",
                 }
-                _rep(reps, "text", _s(blk, "text"),
-                     _inline(_marquee_texts.get(_lang2) or ai_ui.get("header_marquee") or _marquee_texts["en"]))
+                _rep(reps, _settings(blk), "text",
+                     _inline(header.get("announcement_marquee") or _marquee_texts.get(_lang2) or ai_ui.get("header_marquee") or _marquee_texts["en"]))
 
-    return apply_replacements(ed / rel, reps) > 0
+    return apply_replacements(ed / rel, data, reps) > 0
 
 
 # ── Footer ────────────────────────────────────────────────────────────────────
@@ -1854,7 +1764,7 @@ def _apply_footer(ed: Path, pf: dict, gt: dict, language: str = "fr", store_name
         "pl": f"DOŁĄCZ DO ZESPOŁU {_store_upper}!",
         "ru": f"ПРИСОЕДИНЯЙТЕСЬ К КОМАНДЕ {_store_upper}!",
     }
-    reps: list[tuple[str, str, str]] = []
+    reps: list[tuple[dict, str, str]] = []
     footer = gt.get("footer", {})
 
     # Use AI-generated newsletter heading for non-13 languages (it includes the store name),
@@ -1881,7 +1791,7 @@ def _apply_footer(ed: Path, pf: dict, gt: dict, language: str = "fr", store_name
                 if b.get("heading"):
                     heading_clean = re.sub(r"<[^>]+>", "", b["heading"]).strip()
                     if heading_clean:
-                        _rep(reps, "heading", _s(blk, "heading"), b["heading"])
+                        _rep(reps, _settings(blk), "heading", b["heading"])
 
                 # Description: prefer AI value if it contains visible text, else keep original
                 final_desc = None
@@ -1906,7 +1816,7 @@ def _apply_footer(ed: Path, pf: dict, gt: dict, language: str = "fr", store_name
                     )
 
                 if final_desc and final_desc != current_desc:
-                    _rep(reps, "description", current_desc, final_desc)
+                    _rep(reps, _settings(blk), "description", final_desc)
 
         elif stype == "footer":
             link_idx = 0
@@ -1916,25 +1826,25 @@ def _apply_footer(ed: Path, pf: dict, gt: dict, language: str = "fr", store_name
                 if btype == "image":
                     # brand_text (À propos) — text_footer is richtext
                     if footer.get("brand_text"):
-                        _rep(reps, "text_footer", _s(blk, "text_footer"),
+                        _rep(reps, _settings(blk), "text_footer",
                              _sanitize_richtext(footer["brand_text"]))
 
                 elif btype == "newsletter":
                     # Heading toujours fixe : "REJOIGNEZ L'ÉQUIPE [STORE] !"
                     if _newsletter_heading:
-                        _rep(reps, "heading", _s(blk, "heading"), _newsletter_heading)
+                        _rep(reps, _settings(blk), "heading", _newsletter_heading)
                     if footer.get("newsletter_text"):
-                        _rep(reps, "text", _s(blk, "text"),
+                        _rep(reps, _settings(blk), "text",
                              _inline(footer["newsletter_text"]))
 
                 elif btype == "link_list":
                     headings = footer.get("link_list_headings", [])
                     if link_idx < len(headings) and headings[link_idx]:
-                        _rep(reps, "heading", _s(blk, "heading"),
+                        _rep(reps, _settings(blk), "heading",
                              headings[link_idx])
                     link_idx += 1
 
-    return apply_replacements(ed / rel, reps) > 0
+    return apply_replacements(ed / rel, data, reps) > 0
 
 
 # ── Settings data (cart drawer + global UI texts) ─────────────────────────────
@@ -2143,17 +2053,15 @@ def _apply_settings_data(ed: Path, pf: dict, gt: dict, language: str = "fr", ai_
         ready = ai_ui.get("delivery_ready") or _delivery_labels["en"][1]
         delivered = ai_ui.get("delivery_delivered") or _delivery_labels["en"][2]
 
-    reps: list[tuple[str, str, str]] = []
+    reps: list[tuple[dict, str, str]] = []
     settings_txt = gt.get("settings", {})
     cur = data.get("current", {})
 
     # Top-level settings — ai_ui first so non-13-lang AI translations win over
     # the English-fallback values injected by _STATIC_UI for unknown languages.
-    _rep(reps, "product_card_button_text",
-         str(cur.get("product_card_button_text", "")),
+    _rep(reps, cur, "product_card_button_text",
          ai_ui.get("product_card_button") or settings_txt.get("product_card_button_text") or _product_card_btn.get(_lang2) or _product_card_btn["en"])
-    _rep(reps, "timer_timeout_text",
-         str(cur.get("timer_timeout_text", "")),
+    _rep(reps, cur, "timer_timeout_text",
          ai_ui.get("timer_timeout") or settings_txt.get("timer_timeout_text") or _timeout.get(_lang2) or _timeout["en"])
 
     # Cart-drawer section — always use hardcoded translations for reliability.
@@ -2163,26 +2071,26 @@ def _apply_settings_data(ed: Path, pf: dict, gt: dict, language: str = "fr", ai_
             continue
         s = sec.get("settings", {})
 
-        _rep(reps, "cart_button_text",       str(s.get("cart_button_text", "")),
+        _rep(reps, s, "cart_button_text",
              _cart_button.get(_lang2) or ai_ui.get("cart_button") or _cart_button["en"])
-        _rep(reps, "cart_upsell_title",      str(s.get("cart_upsell_title", "")),
+        _rep(reps, s, "cart_upsell_title",
              _upsell_titles.get(_lang2) or ai_ui.get("cart_upsell_title") or _upsell_titles["en"])
-        _rep(reps, "cart_upsell_button_text", str(s.get("cart_upsell_button_text", "")),
+        _rep(reps, s, "cart_upsell_button_text",
              _upsell_btn.get(_lang2) or ai_ui.get("cart_upsell_button") or _upsell_btn["en"])
-        _rep(reps, "cart_protection_text",    str(s.get("cart_protection_text", "")),
+        _rep(reps, s, "cart_protection_text",
              _protection.get(_lang2) or ai_ui.get("cart_protection") or _protection["en"])
-        _rep(reps, "cart_savings_text",       str(s.get("cart_savings_text", "")),
+        _rep(reps, s, "cart_savings_text",
              _savings.get(_lang2) or ai_ui.get("cart_savings") or _savings["en"])
-        _rep(reps, "cart_subtotal_text",      str(s.get("cart_subtotal_text", "")),
+        _rep(reps, s, "cart_subtotal_text",
              _subtotal.get(_lang2) or ai_ui.get("cart_subtotal") or _subtotal["en"])
-        _rep(reps, "cart_total_text",         str(s.get("cart_total_text", "")),
+        _rep(reps, s, "cart_total_text",
              _total.get(_lang2) or ai_ui.get("cart_total") or _total["en"])
         _cart_footer_val = (
             _cart_footer.get(_lang2)
             or (f"<strong>{ai_ui['cart_footer']}</strong>" if ai_ui.get("cart_footer") else None)
             or _cart_footer["en"]
         )
-        _rep(reps, "cart_footer_text",        str(s.get("cart_footer_text", "")),
+        _rep(reps, s, "cart_footer_text",
              _cart_footer_val)
 
         # Blocks: timer text (fixed) + delivery estimation (fixed)
@@ -2190,11 +2098,11 @@ def _apply_settings_data(ed: Path, pf: dict, gt: dict, language: str = "fr", ai_
             btype = blk.get("type", "")
             bs = blk.get("settings", {})
             if btype == "timer":
-                _rep(reps, "text", str(bs.get("text", "")), timer_text)
+                _rep(reps, bs, "text", timer_text)
             elif btype == "delivery_estimation":
-                _rep(reps, "today_info",    str(bs.get("today_info", "")),    today)
-                _rep(reps, "ready_info",    str(bs.get("ready_info", "")),    ready)
-                _rep(reps, "delivered_info", str(bs.get("delivered_info", "")), delivered)
+                _rep(reps, bs, "today_info",    today)
+                _rep(reps, bs, "ready_info",    ready)
+                _rep(reps, bs, "delivered_info", delivered)
 
         break  # Only first cart-drawer section
 
@@ -2211,26 +2119,26 @@ def _apply_settings_data(ed: Path, pf: dict, gt: dict, language: str = "fr", ai_
             or (f"<strong>{ai_ui['cart_footer']}</strong>" if ai_ui.get("cart_footer") else None)
             or _cart_footer["en"]
         )
-        _rep(reps, "cart_button_text",        str(cur.get("cart_button_text", "")),
+        _rep(reps, cur, "cart_button_text",
              _cart_button.get(_lang2) or ai_ui.get("cart_button") or _cart_button["en"])
-        _rep(reps, "cart_upsell_title",       str(cur.get("cart_upsell_title", "")),
+        _rep(reps, cur, "cart_upsell_title",
              _upsell_titles.get(_lang2) or ai_ui.get("cart_upsell_title") or _upsell_titles["en"])
-        _rep(reps, "cart_upsell_button_text", str(cur.get("cart_upsell_button_text", "")),
+        _rep(reps, cur, "cart_upsell_button_text",
              _upsell_btn.get(_lang2) or ai_ui.get("cart_upsell_button") or _upsell_btn["en"])
-        _rep(reps, "cart_protection_text",    str(cur.get("cart_protection_text", "")),
+        _rep(reps, cur, "cart_protection_text",
              _protection.get(_lang2) or ai_ui.get("cart_protection") or _protection["en"])
-        _rep(reps, "cart_savings_text",       str(cur.get("cart_savings_text", "")),
+        _rep(reps, cur, "cart_savings_text",
              _savings.get(_lang2) or ai_ui.get("cart_savings") or _savings["en"])
-        _rep(reps, "cart_subtotal_text",      str(cur.get("cart_subtotal_text", "")),
+        _rep(reps, cur, "cart_subtotal_text",
              _subtotal.get(_lang2) or ai_ui.get("cart_subtotal") or _subtotal["en"])
-        _rep(reps, "cart_total_text",         str(cur.get("cart_total_text", "")),
+        _rep(reps, cur, "cart_total_text",
              _total.get(_lang2) or ai_ui.get("cart_total") or _total["en"])
-        _rep(reps, "cart_footer_text",        str(cur.get("cart_footer_text", "")),
+        _rep(reps, cur, "cart_footer_text",
              _cart_footer_val_inline)
-        _rep(reps, "cart_module_timer_text",  str(cur.get("cart_module_timer_text", "")),
+        _rep(reps, cur, "cart_module_timer_text",
              timer_text)
 
-    return apply_replacements(ed / rel, reps) > 0
+    return apply_replacements(ed / rel, data, reps) > 0
 
 
 # ── Locale file switching ─────────────────────────────────────────────────────
@@ -2264,11 +2172,10 @@ def _switch_locale_files(ed: Path, language: str) -> None:
     No-op for English or if the target locale file doesn't exist in the theme.
     """
     lang = language.lower()
-    if lang.startswith("en"):
-        return
-
     locales_dir = ed / "locales"
     if not locales_dir.exists():
+        return
+    if lang.startswith("en") and (locales_dir / "en.default.json").exists():
         return
 
     # ── Build a case-insensitive map of all available locale files ────────────
@@ -2345,8 +2252,11 @@ def _switch_locale_files(ed: Path, language: str) -> None:
     # in the storefront. Strategy: deep-merge EN keys into target, keeping
     # existing target translations.
     en_locale = locales_dir / "en.default.json" if en_is_default else locales_dir / "en.json"
-    if en_locale.exists() and target_content.exists() and target_content != en_locale:
-        _fill_missing_locale_keys(en_locale, target_content)
+    # Then from the theme's own default language: Shopify would display it, untranslated, for
+    # every key still missing. The language guard translates whatever is filled in here.
+    for source in (en_locale, *locales_dir.glob("*.default.json")):
+        if source.exists() and target_content.exists() and source != target_content:
+            _fill_missing_locale_keys(source, target_content)
 
     # Ensure the target schema file (admin/editor labels) has ALL keys from EN
     # (fill gaps so nothing shows "missing translation: t:..." in the editor).
@@ -2399,6 +2309,9 @@ def _fill_missing_locale_keys(en_path: Path, target_path: Path) -> None:
     tgt_data = _load(target_path)
     if en_data is None or tgt_data is None:
         return
+
+    # Checkout and account labels are translated by Shopify itself
+    en_data = {k: v for k, v in en_data.items() if k not in ("shopify", "customer_accounts")}
 
     merged = _deep_merge(tgt_data, en_data)
     if merged == tgt_data:

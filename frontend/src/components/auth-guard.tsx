@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { isAuthenticated } from "@/lib/auth";
+import { isAuthenticated, redirectToLogin, refreshSession } from "@/lib/auth";
 
 const PUBLIC_PATHS = ["/login", "/register", "/splash", "/forgot-password", "/reset-password"];
 
@@ -18,10 +18,14 @@ export default function AuthGuard({ children }: { children: React.ReactNode }) {
     }
     if (!isAuthenticated()) {
       // Home page → show splash intro; other protected routes → login directly
-      router.replace(pathname === "/" ? "/splash" : "/login");
-    } else {
-      setReady(true);
+      if (pathname === "/") router.replace("/splash");
+      else redirectToLogin();
+      return;
     }
+    setReady(true);
+    // Check with the server that the session is really accepted, and extend it.
+    // Otherwise the user looks logged in while every generation is refused.
+    refreshSession().then((valid) => { if (!valid) redirectToLogin(); });
   }, [pathname, router]);
 
   if (!ready) return null;

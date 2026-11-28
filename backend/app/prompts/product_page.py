@@ -1,3 +1,5 @@
+from app.prompts.copy_style import FINAL_CHECK, STYLE_GUIDE, build_product_context, image_note, language_rules
+
 _INGREDIENTS_HEADING = {
     "fr": "Nos ingrédients",
     "en": "Our ingredients",
@@ -25,6 +27,23 @@ _INGREDIENTS_HEADING = {
     "el": "Τα συστατικά μας",
 }
 
+# Title of the 3rd accordion when the product has no ingredients
+_FEATURES_HEADING = {
+    "fr": "Caractéristiques",
+    "en": "Features",
+    "de": "Eigenschaften",
+    "es": "Características",
+    "it": "Caratteristiche",
+    "pt": "Características",
+    "nl": "Kenmerken",
+    "da": "Egenskaber",
+    "sv": "Egenskaper",
+    "no": "Egenskaper",
+    "fi": "Ominaisuudet",
+    "pl": "Cechy produktu",
+    "ru": "Характеристики",
+}
+
 _GENDER_LABELS = {
     "fr": {"homme": ("hommes", "homme"), "mixte": ("personnes", "personne"), "femme": ("femmes", "femme")},
     "en": {"homme": ("men", "man"), "mixte": ("people", "person"), "femme": ("women", "woman")},
@@ -41,22 +60,6 @@ _GENDER_LABELS = {
     "ru": {"homme": ("мужчин", "мужчина"), "mixte": ("человек", "человек"), "femme": ("женщин", "женщина")},
 }
 
-_SPECS_TITLE_FORMAT = {
-    "fr": "Le [nom-court-du-produit] qu'il vous faut (OBLIGATOIRE : format 'Le X qu'il vous faut')",
-    "en": "The [short-product-name] you need (REQUIRED format: 'The X you need')",
-    "de": "Das [Kurzproduktname], das Sie brauchen (PFLICHTFORMAT: 'Das X, das Sie brauchen')",
-    "es": "El [nombre-corto] que necesitas (FORMATO OBLIGATORIO: 'El X que necesitas')",
-    "it": "Il [nome-breve] di cui hai bisogno (FORMATO OBBLIGATORIO: 'Il X di cui hai bisogno')",
-    "pt": "O [nome-curto] que você precisa (FORMATO OBRIGATÓRIO: 'O X que você precisa')",
-    "nl": "De [korte-productnaam] die je nodig hebt (VERPLICHT formaat: 'De X die je nodig hebt')",
-    "da": "Den [korte-produktnavn] du har brug for (PÅKRÆVET format: 'Den X du har brug for')",
-    "sv": "Den [korta-produktnamn] du behöver (OBLIGATORISKT format: 'Den X du behöver')",
-    "no": "Den [korte-produktnavn] du trenger (PÅKREVD format: 'Den X du trenger')",
-    "fi": "Se [lyhyt-tuotenimi], jonka tarvitset (PAKOLLINEN muoto: 'Se X, jonka tarvitset')",
-    "pl": "Ten [krótka-nazwa-produktu], którego potrzebujesz (FORMAT OBOWIĄZKOWY: 'Ten X, którego potrzebujesz')",
-    "ru": "Тот [краткое-название-продукта], который вам нужен (ОБЯЗАТЕЛЬНЫЙ формат: 'Тот X, который вам нужен')",
-}
-
 
 def build_product_page_prompt(context: dict) -> tuple[str, str]:
     """Prompt page produit — schéma identique à mock_generator.py / theme_modifier.py."""
@@ -67,112 +70,85 @@ def build_product_page_prompt(context: dict) -> tuple[str, str]:
     gender = context.get("target_gender", "femme")
     gender_map = _GENDER_LABELS.get(lang2, _GENDER_LABELS["fr"])
     gender_key = gender.lower() if gender.lower() in gender_map else "femme"
-    plural_label, singular_label = gender_map[gender_key]
+    plural_label, _ = gender_map[gender_key]
 
     ingredients_heading = _INGREDIENTS_HEADING.get(lang2, "Our ingredients")
-    specs_title_format = _SPECS_TITLE_FORMAT.get(lang2, _SPECS_TITLE_FORMAT["en"])
+    features_heading = _FEATURES_HEADING.get(lang2, "")
+    features_rule = (
+        f"EXACTEMENT '{features_heading}'" if features_heading
+        else "'Caractéristiques' traduit dans la langue cible"
+    )
+    quality_rule, lang_note = language_rules(lang)
 
-    if lang2.startswith("en"):
-        lang_note = "Generate ALL texts in ENGLISH. Use perfect English grammar, spelling and punctuation."
-        quality_rule = "ABSOLUTE LANGUAGE QUALITY RULE: All generated texts must be written in perfect English — correct grammar, spelling, punctuation. Zero errors."
-    elif lang2.startswith("de"):
-        lang_note = "Generate ALL texts in GERMAN. Use perfect German grammar, spelling, capitalization and all umlauts (ä, ö, ü, ß)."
-        quality_rule = "ABSOLUTE LANGUAGE QUALITY RULE: All generated texts must be written in perfect German — correct grammar, all umlauts (ä, ö, ü, ß), capitalization of nouns. Zero errors."
-    elif lang2.startswith("fr"):
-        lang_note = "Génère TOUS les textes en FRANÇAIS parfait. Tous les accents sont obligatoires : é, è, ê, ë, à, â, ç, ù, û, î, ô, œ. Conjugaison et grammaire irréprochables."
-        quality_rule = "RÈGLE QUALITÉ LINGUISTIQUE ABSOLUE : Tous les textes générés doivent être rédigés dans un français parfait et irréprochable : tous les accents obligatoires (é, è, ê, ë, à, â, ç, ù, û, î, ô, œ), conjugaison correcte, accords grammaticaux parfaits, orthographe sans faute."
-    else:
-        lang_note = f"CRITICAL: Generate ALL texts in the language with ISO code '{lang}'. Use perfect grammar, spelling and all required accents/special characters. Do NOT write any French, English or any other language."
-        quality_rule = f"ABSOLUTE LANGUAGE QUALITY RULE: ALL texts must be in the target language (ISO '{lang}'). Perfect grammar and spelling. Zero words in any other language."
-
-    system = f"""Tu es un expert en copywriting e-commerce. Tu crées du contenu produit détaillé et convaincant.
-Les champs "text" richtext utilisent du HTML (<p>, <strong>).
-Les headings et short_titles sont du texte simple, sans HTML.
-Les textes des mini_reviews sont du texte simple (pas de HTML).
+    system = f"""Tu écris les pages produit de boutiques en ligne qui vendent. Tu es connu pour une chose : tout le monde comprend tes textes du premier coup, et ils donnent envie d'acheter.
 Tu réponds UNIQUEMENT en JSON valide, sans texte autour.
 
 {quality_rule}
 
-RÈGLE GRAS OBLIGATOIRE : Dans TOUS les champs HTML (product_description.text, how_it_works.text, adoption.text), tu DOIS placer en <strong>...</strong> les expressions et mots d'impact — c'est-à-dire les mots forts, verbes d'action et tournures percutantes qui frappent l'esprit du lecteur. Chaque champ HTML doit contenir plusieurs <strong>.
+{STYLE_GUIDE}
 
-RÈGLE INGRÉDIENTS : Si le produit est un produit naturel (savon, huile essentielle, sérum, cire, lotion, crème, gel, shampoing, beurre de karité, huile de soin, etc.) : dans le champ adoption, heading = '{ingredients_heading}' ET text = description HTML des ingrédients principaux avec leurs bénéfices. Sinon : heading = social proof chiffré + public, text = social proof.
+FORMAT :
+- Les champs "text" richtext utilisent du HTML (<p>, <strong>, et <ul><li> quand c'est demandé).
+- Les titres, tagline, ugc_heading et short_titles sont du texte simple, sans HTML.
+- Les textes des mini_reviews sont du texte simple (pas de HTML).
+- Chaque champ HTML contient au moins un <strong> sur les mots les plus importants.
+- Les textes sont courts : 2 paragraphes de 2 phrases maximum (les listes de how_it_works et adoption suivent leur propre consigne).
 
-RÈGLE LONGUEUR STRICTE : Tous les champs "text" sont COURTS. Maximum 2 phrases par paragraphe, maximum 2 paragraphes. Chaque phrase fait 10-15 mots MAX. PAS de longs textes.
+PAGE PRODUIT : écris comme un bon vendeur qui montre l'objet au client, pas comme une fiche à remplir. Les titres sont libres et naturels. Aucune phrase du genre « +5000 personnes l'ont adopté »."""
 
-RÈGLE AVANTAGES CONCRETS OBLIGATOIRE : TOUS les textes de la page produit doivent être CENTRÉS SUR CE QUE LE PRODUIT APPORTE AU CLIENT. Chaque champ doit exprimer un bénéfice concret, un résultat mesurable ou une transformation vécue. INTERDITS : descriptions techniques pures sans bénéfice, généralités vagues, promesses sans ancrage ("excellent", "de qualité"). OBLIGATOIRES pour product_benefits et product_specs : résultats chiffrés (ex: "-80% de douleur", "résultats en 14 jours", "+90% de satisfaction"), problèmes résolus (formulation avant/après), avantages exclusifs du produit. Chaque short_title et title de spec doit être un bénéfice direct pour le client, pas une caractéristique technique.
+    user = f"""{build_product_context(context)}
 
-RÈGLE BÉNÉFICES PERCUTANTS OBLIGATOIRE : Les short_titles des product_benefits sont les accrocheurs les plus importants de la page — ils doivent CONVAINCRE et CONVERTIR. Chaque short_title doit :
-- Être une phrase d'impact complète de 6 à 10 mots (PAS 3-4 mots, c'est trop court pour convaincre)
-- Exprimer une transformation ou un résultat concret que le client va vivre
-- Utiliser des formulations percutantes : "Résultats visibles en", "Peau lumineuse dès la", "Fini les problèmes de", "+90% des utilisateurs constatent"
-- Être spécifique au domaine d'action réel du produit (beauté, santé, bien-être, etc.)
-- INTERDITS : expressions trop courtes ("Éclat naturel", "Peau douce") — elles ne convainquent pas
-- OBLIGATOIRES : formulations longues et précises qui donnent envie d'acheter immédiatement"""
-
-    store = context["store_name"]
-    product = context["product_names"][0] if context["product_names"] else "Produit"
-
-    image_note = """
-IMPORTANT : Des images du produit sont jointes. C'est CRUCIAL pour cette page :
-- Décris le produit en te basant sur ce que tu VOIS (forme, taille, couleur, matériau, design)
-- Les caractéristiques et avantages doivent correspondre au produit RÉEL visible
-- Sois précis et concret, pas générique
-""" if context.get("has_images") else ""
-
-    user = f"""Boutique : {store}
-Produit : {product}
-{f"Description : {context['product_description']}" if context.get('product_description') else ""}
-Public cible : {plural_label}
+Public : {plural_label}
 {lang_note}
-{image_note}
-Génère les textes de la page produit. Réponds en JSON avec ce schéma EXACT :
+{image_note(context)}
+Écris les textes de la page produit. Réponds en JSON avec ce schéma EXACT :
 
 {{
+  "tagline": "1 phrase de 10 mots maximum sous le nom du produit : ce qu'il fait et pourquoi c'est bien (texte simple)",
   "product_benefits": [
-    {{"short_title": "Phrase d'impact percutante 6-10 mots (résultat concret, ex: Résultats visibles dès la première utilisation)", "description": "1 phrase convaincante exprimant le bénéfice CONCRET pour le client — résultat, transformation ou chiffre clé"}},
-    {{"short_title": "Bénéfice 2 : problème résolu ou transformation vécue (6-10 mots, formulation avant/après ou chiffre)", "description": "1 phrase avec chiffre ou preuve tangible"}},
-    {{"short_title": "Bénéfice 3 : avantage exclusif du produit (6-10 mots, spécifique et différenciant)", "description": "1 phrase courte mais percutante"}},
-    {{"short_title": "Bénéfice 4 : facilité, rapidité ou praticité (6-10 mots, ancré dans l'usage réel)", "description": "1 phrase courte qui rassure et donne envie"}},
-    {{"short_title": "Bénéfice 5 : transformation émotionnelle ou sociale (6-10 mots, impact sur la vie du client)", "description": "1 phrase courte qui touche l'émotion"}}
+    {{"short_title": "Angle marketing principal, dit simplement (3 à 8 mots)", "description": "Ce que le client y gagne (1 phrase)"}},
+    {{"short_title": "Le problème qui disparaît (3 à 8 mots)", "description": "1 phrase"}},
+    {{"short_title": "Facile à utiliser : le geste (3 à 8 mots)", "description": "1 phrase"}},
+    {{"short_title": "Une caractéristique et son avantage (3 à 8 mots)", "description": "1 phrase"}},
+    {{"short_title": "Ce qui change dans la journée du client (3 à 8 mots)", "description": "1 phrase"}}
   ],
   "product_description": {{
-    "heading": "Description heading (plain text)",
-    "text": "<p>2 short sentences with <strong>impact expression</strong>.</p><p>2 more short sentences with <strong>strong word</strong>.</p>"
+    "heading": "Titre simple (texte simple)",
+    "text": "<p>Ce qu'est le produit et <strong>ce qu'il fait</strong>.</p><p>Pour qui, quand, et <strong>ce que ça change</strong>.</p>"
   }},
   "how_it_works": {{
-    "heading": "How it works heading (plain text)",
-    "text": "<p>2 short sentences explaining the mechanism with <strong>impact words</strong>.</p><p>2 short sentences on benefits.</p>"
+    "heading": "Comment ça marche (texte simple, dans la langue cible)",
+    "text": "<p>Le principe en 1 phrase simple.</p><ul><li>Le <strong>premier geste</strong></li><li>Le deuxième geste</li><li>Le résultat pour le client</li></ul>"
   }},
   "adoption": {{
-    "heading": "RULE: If natural/ingredient-based product → write EXACTLY '{ingredients_heading}'. Otherwise → write '+XXXX {plural_label} [adopted it / ont adopté / haben es verwendet / …]' with a realistic and impactful number — IN THE TARGET LANGUAGE.",
-    "text": "RULE: If natural product → '<p>List <strong>key ingredients</strong> with their specific benefits.</p><p>Short sentence on <strong>quality and origin</strong> of ingredients.</p>'. Otherwise → '<p>2 short social proof sentences with <strong>impactful expression</strong>.</p>'"
+    "heading": "Produit à base d'ingrédients (savon, crème, huile, sérum, shampoing, tisane...) → EXACTEMENT '{ingredients_heading}'. Sinon → {features_rule}",
+    "text": "Produit à base d'ingrédients → '<ul><li><strong>Ingrédient</strong> : à quoi il sert</li>...</ul>'. Sinon → '<ul><li><strong>Caractéristique</strong> : à quoi elle sert</li>...</ul>'. 3 à 5 lignes, uniquement des choses écrites par le vendeur ou visibles sur les photos."
   }},
+  "ugc_heading": "Titre court au-dessus des vidéos du produit en action (ex : Regardez comme c'est facile)",
   "mini_reviews": [
     {{"name": "First name N. (consistent with {gender} audience)", "text": "Short review: 2 simple sentences, no HTML."}},
     {{"name": "First name N.", "text": "Different short review: 2 sentences."}},
     {{"name": "First name N.", "text": "Different short review: 2 sentences."}}
   ],
   "product_specs": {{
-    "title": "{specs_title_format}",
+    "title": "Titre simple et naturel qui parle de CE produit",
     "items": [
-      {{"title": "Product Advantage", "description": "Short 1-sentence description with <strong>strong word</strong>"}},
-      {{"title": "Key Benefit", "description": "Short 1-sentence description with <strong>impact expression</strong>"}},
-      {{"title": "Visible Result", "description": "Short 1-sentence description"}},
-      {{"title": "Quality Guaranteed", "description": "Short 1-sentence description"}}
+      {{"title": "Caractéristique 1, 2 à 4 mots", "description": "À quoi elle sert, 1 phrase avec <strong>mots importants</strong>"}},
+      {{"title": "Caractéristique 2", "description": "1 phrase"}},
+      {{"title": "Caractéristique 3", "description": "1 phrase"}},
+      {{"title": "Caractéristique 4", "description": "1 phrase"}}
     ]
   }}
 }}
 
 CONTRAINTES :
 - Exactement 5 product_benefits, 3 mini_reviews, 4 product_specs.items
-- adoption.heading : '{ingredients_heading}' si produit naturel/ingrédient, sinon '+XXXX {plural_label} [adopted/ont adopté/…]' IN THE TARGET LANGUAGE
-- Les short_titles doivent être PERCUTANTS et COMPLETS : 6 à 10 mots, résultat concret ou transformation — JAMAIS des expressions de 3-4 mots
+- Les textes entre guillemets ci-dessus sont des consignes : remplace-les par de vrais textes, ne les recopie pas
+- how_it_works : 3 ou 4 étapes dans l'ordre, une action par étape
+- product_specs : des caractéristiques différentes de celles de product_benefits
 - Les mini_reviews.text sont en texte simple (AUCUN HTML)
-- Les champs HTML DOIVENT contenir plusieurs <strong> sur des expressions et mots d'impact
-- product_specs.items[].title : EXACTEMENT 2 mots, representing a product advantage or benefit
-- Tous les textes HTML : MAX 2 paragraphes de 2 phrases courtes chacun
-- Témoignages : MAX 2 phrases courtes, texte simple
-- Sois spécifique au produit, pas générique
-- {lang_note}"""
+- {lang_note}
+
+{FINAL_CHECK}"""
 
     return system, user

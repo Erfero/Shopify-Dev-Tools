@@ -177,6 +177,9 @@ export default function ThemePage() {
         if (idx >= 0) { const u = [...prev]; u[idx] = step; return u; }
         return [...prev, step];
       });
+      if (step.step === "language" && step.status === "done" && step.data?.left) {
+        toast.warning(step.message, { duration: 15000 });
+      }
       if (step.step === "preview" && step.status === "done" && step.data) {
         const newData = step.data as Record<string, unknown>;
         setPreviewData(newData);
@@ -467,6 +470,11 @@ export default function ThemePage() {
                       Ces informations serviront à générer des textes personnalisés
                     </p>
                   </div>
+                  {generationError && (
+                    <p role="alert" className="mb-5 rounded-xl border border-destructive/20 bg-destructive/5 px-4 py-3 text-sm text-destructive">
+                      {generationError}
+                    </p>
+                  )}
                   <StoreConfigForm
                     themeName={uploadData.theme_name}
                     onSubmit={handleGenerate}

@@ -1,14 +1,6 @@
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
-
-import { getToken } from "@/lib/auth";
-
-/** Wrapper fetch qui ajoute automatiquement le JWT Bearer token. */
-function apiFetch(url: string, options: RequestInit = {}): Promise<Response> {
-  const token = getToken();
-  const headers = new Headers(options.headers as HeadersInit | undefined);
-  if (token) headers.set("Authorization", `Bearer ${token}`);
-  return fetch(url, { ...options, headers });
-}
+import { getToken, redirectToLogin } from "@/lib/auth";
+import { apiFetch } from "@/lib/api-fetch";
+import { API_BASE } from "@/lib/config";
 
 export interface UploadResponse {
   session_id: string;
@@ -79,6 +71,7 @@ export async function uploadTheme(
         xhr.onload = () => {
           clearInterval(serverTick);
           onProgress?.(100);
+          if (xhr.status === 401) redirectToLogin();
           if (xhr.status >= 200 && xhr.status < 300) {
             try { resolve(JSON.parse(xhr.responseText)); }
             catch { reject(new Error("Réponse invalide du serveur")); }
@@ -177,6 +170,7 @@ export async function generateTheme(
 
   const decoder = new TextDecoder();
   let buffer = "";
+  let finished = false; // the last event of a generation is always "preview" (done or error)
 
   try {
     while (true) {
@@ -192,6 +186,7 @@ export async function generateTheme(
         if (trimmed.startsWith("data: ")) {
           try {
             const step: GenerationStep = JSON.parse(trimmed.slice(6));
+            if (step.step === "preview") finished = true;
             onStep(step);
           } catch {
             // skip malformed lines
@@ -202,11 +197,11 @@ export async function generateTheme(
   } catch (err) {
     reader.cancel().catch(() => undefined);
     if (err instanceof Error && err.name === "AbortError") return;
-    throw new Error(
-      err instanceof Error && err.message
-        ? `Connexion interrompue : ${err.message}`
-        : "La connexion au serveur a été interrompue. Veuillez réessayer.",
-    );
+    throw new Error("La connexion au serveur a été interrompue pendant la génération. Relancez la génération : vos informations sont conservées.");
+  }
+
+  if (!finished) {
+    throw new Error("Le serveur s'est arrêté pendant la génération. Relancez la génération : vos informations sont conservées.");
   }
 }
 

@@ -9,13 +9,17 @@ from typing import AsyncGenerator
 
 from PIL import Image
 
-from app.config import settings
+from app.config import FALLBACK_MODEL, settings
+from app.services.model_watch import refresh_models
 from app.prompts.homepage import build_homepage_prompt
 from app.prompts.product_page import build_product_page_prompt
 from app.prompts.reviews import build_reviews_prompt
 from app.prompts.faq import build_faq_prompt
 from app.prompts.story_page import build_story_page_prompt
 from app.prompts.global_texts import build_global_texts_prompt, get_static_ui_translations
+from app.services.theme.market_research import research_market
+from app.services.theme.simplicity import simplify
+from app.services.theme.theme_translator import ensure_language
 
 logger = logging.getLogger(__name__)
 
@@ -99,38 +103,23 @@ def _build_messages(
     return messages
 
 
-async def call_openrouter(
-    system_prompt: str,
-    user_prompt: str,
-    image_paths: list[Path] | None = None,
-) -> dict:
-    """Call OpenRouter API and return parsed JSON response.
+class OpenRouterError(Exception):
+    """OpenRouter refused the request. `status` is the HTTP status it returned."""
 
-    Automatically adapts to model capabilities:
-    - Free models: merges system into user prompt, no response_format
-    - Paid models: uses system message and response_format
-    """
-    use_vision = bool(image_paths)
-    model = settings.vision_model if use_vision else settings.text_model
-    is_free = _is_free_model(model)
+    def __init__(self, status: int, body: str):
+        self.status = status
+        reasons = {
+            401: "Clé API OpenRouter refusée (OPENROUTER_API_KEY)",
+            402: "Crédits OpenRouter épuisés",
+        }
+        super().__init__(reasons.get(status) or f"OpenRouter API erreur {status}: {body[:300]}")
 
-    messages = _build_messages(
-        system_prompt, user_prompt, image_paths,
-        merge_system=is_free,
-    )
 
-    payload = {
-        "model": model,
-        "messages": messages,
-        "temperature": 0.7,
-    }
+def _model_unavailable(status: int, body: str) -> bool:
+    return status == 404 or (status == 400 and "model" in body.lower() and "valid" in body.lower())
 
-    # response_format not supported by all free models
-    if not is_free:
-        payload["response_format"] = {"type": "json_object"}
 
-    logger.info(f"Calling OpenRouter: model={model}, images={len(image_paths) if image_paths else 0}")
-
+async def _post_openrouter(payload: dict) -> dict:
     async with httpx.AsyncClient(timeout=180.0) as client:
         response = await client.post(
             "https://openrouter.ai/api/v1/chat/completions",
@@ -140,34 +129,151 @@ async def call_openrouter(
             },
             json=payload,
         )
+    if response.status_code != 200:
+        logger.error("OpenRouter error %s: %s", response.status_code, response.text[:500])
+        raise OpenRouterError(response.status_code, response.text)
+    result = response.json()
+    # OpenRouter can answer 200 with an error body when the provider failed
+    if not result.get("choices"):
+        error = result.get("error") or {}
+        raise OpenRouterError(int(error.get("code") or 502), str(error.get("message") or result))
+    return result
 
-        if response.status_code != 200:
-            error_body = response.text[:500]
-            logger.error(f"OpenRouter error {response.status_code}: {error_body}")
-            raise Exception(f"OpenRouter API erreur {response.status_code}: {error_body}")
 
-        result = response.json()
+def _parse_json(content: str) -> dict:
+    """Parse the model's answer, tolerating code fences and text around the JSON."""
+    text = content.strip()
+    start, end = text.find("{"), text.rfind("}")
+    if 0 <= start < end:
+        text = text[start:end + 1]
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError as e:
+        logger.error(f"JSON parse error: {e}\nContent: {content[:300]}")
+        raise Exception(f"L'IA n'a pas retourne du JSON valide: {str(e)[:100]}")
 
-    content = result["choices"][0]["message"]["content"]
 
-    # Parse JSON from the response
-    if isinstance(content, str):
-        content = content.strip()
-        if content.startswith("```json"):
-            content = content[7:]
-        if content.startswith("```"):
-            content = content[3:]
-        if content.endswith("```"):
-            content = content[:-3]
-        content = content.strip()
+async def call_openrouter(
+    system_prompt: str,
+    user_prompt: str,
+    image_paths: list[Path] | None = None,
+    tools: list[dict] | None = None,
+    model: str | None = None,
+) -> dict:
+    """Call OpenRouter API and return parsed JSON response.
 
-        try:
-            return json.loads(content)
-        except json.JSONDecodeError as e:
-            logger.error(f"JSON parse error: {e}\nContent: {content[:300]}")
-            raise Exception(f"L'IA n'a pas retourne du JSON valide: {str(e)[:100]}")
+    Uses the configured model unless `model` is given.
 
-    return content
+    Automatically adapts to model capabilities:
+    - Free models: merges system into user prompt, no response_format
+    - Claude models: low reasoning effort, no temperature
+    - Other paid models: uses system message and response_format
+    - With tools: no response_format (several providers refuse the combination)
+    """
+    use_vision = bool(image_paths)
+
+    def configured() -> str:
+        return settings.vision_model if use_vision else settings.text_model
+
+    model = model or configured()
+
+    def build_payload(model: str) -> dict:
+        is_free = _is_free_model(model)
+        payload = {
+            "model": model,
+            "messages": _build_messages(system_prompt, user_prompt, image_paths, merge_system=is_free),
+        }
+        if model.startswith("anthropic/"):
+            payload["reasoning"] = {"effort": "low"}
+        else:
+            payload["temperature"] = 0.7
+        if tools:
+            payload["tools"] = tools
+        elif not is_free:
+            payload["response_format"] = {"type": "json_object"}
+        return payload
+
+    logger.info(f"Calling OpenRouter: model={model}, images={len(image_paths) if image_paths else 0}")
+
+    try:
+        result = await _post_openrouter(build_payload(model))
+    except OpenRouterError as e:
+        if not _model_unavailable(e.status, str(e)):
+            raise
+        await refresh_models()
+        other = configured() if configured() != model else FALLBACK_MODEL
+        # The free preset must stay free
+        if other == model or (_is_free_model(model) and not _is_free_model(other)):
+            raise
+        logger.warning("Model %s unavailable on OpenRouter, using %s", model, other)
+        result = await _post_openrouter(build_payload(other))
+
+    content = result["choices"][0]["message"].get("content")
+    if not content:
+        raise Exception("L'IA a renvoyé une réponse vide.")
+    return _parse_json(content) if isinstance(content, str) else content
+
+
+def _with_seller_notes(system_prompt: str, user_prompt: str, context: dict) -> tuple[str, str]:
+    """Append the description and angles for prompts that do not include them themselves."""
+    if context.get("product_description"):
+        desc = context["product_description"].strip()
+        system_prompt += (
+            "\n\n---\nDESCRIPTION PRODUIT (source de verite — prioritaire) :\n"
+            + desc
+            + "\n\nTous les textes generes DOIVENT etre ancres dans cette description. "
+            "Les benefices, promesses, caracteristiques et arguments doivent en deriver directement. "
+            "Ne pas inventer d'elements absents de cette description."
+        )
+        user_prompt = (
+            f"DESCRIPTION PRODUIT (a respecter absolument dans tous tes textes) :\n{desc}\n\n"
+            + user_prompt
+        )
+
+    if context.get("marketing_angles"):
+        angles = context["marketing_angles"].strip()
+        system_prompt += (
+            "\n\n---\nANGLES MARKETING OBLIGATOIRES :\n"
+            + angles
+            + "\n\nCes angles sont le coeur du message. Chaque texte genere DOIT reflechir ces angles directement — dans le choix des mots, des promesses, des benefices et des accroches."
+        )
+        user_prompt = (
+            f"ANGLES MARKETING A APPLIQUER (prioritaire sur tout le reste) :\n{angles}\n\n"
+            "Tous les textes que tu generes ci-dessous DOIVENT integrer ces angles comme message central.\n\n"
+            + user_prompt
+        )
+    return system_prompt, user_prompt
+
+
+async def _generate_step(step_id: str, prompt_builder, context: dict, image_paths: list[Path] | None) -> dict:
+    """Generate one section's texts."""
+    system_prompt, user_prompt = prompt_builder(context)
+    if step_id == "reviews":
+        system_prompt, user_prompt = _with_seller_notes(system_prompt, user_prompt, context)
+
+    # Send images only for steps that benefit from visual context
+    step_images = image_paths if (image_paths and step_id in VISION_STEPS) else None
+    result = await _call_with_retry(system_prompt, user_prompt, step_images)
+
+    if step_id != "reviews":
+        result = await simplify(result, context)
+        result = await ensure_language(
+            result, context["language"], [context["store_name"], *context["product_names"]]
+        )
+
+    # Inject static UI translations into global_texts (cart, delivery, settings)
+    if step_id == "global_texts":
+        static = get_static_ui_translations(
+            context.get("language", "fr"),
+            context.get("delivery_delay", ""),
+        )
+        for section, fields in static.items():
+            if section not in result or not result[section]:
+                result[section] = {}
+            for key, val in fields.items():
+                if not result[section].get(key):
+                    result[section][key] = val
+    return result
 
 
 async def generate_all_texts(
@@ -185,7 +291,7 @@ async def generate_all_texts(
     return_policy_days: str = "30",
     marketing_angles: str | None = None,
 ) -> AsyncGenerator[tuple[str, str, dict | None], None]:
-    """Generate all theme texts step by step.
+    """Research the market, then generate all theme texts step by step.
 
     Yields tuples of (step_name, status, data) for SSE streaming.
     """
@@ -208,59 +314,15 @@ async def generate_all_texts(
 
     all_results = {}
 
-    for step_id, step_label, prompt_builder in GENERATION_STEPS:
+    yield ("research", "generating", None)
+    context["market_brief"] = await research_market(context)
+    yield ("research", "done", context["market_brief"])
+
+    for step_id, _step_label, prompt_builder in GENERATION_STEPS:
         yield (step_id, "generating", None)
 
         try:
-            system_prompt, user_prompt = prompt_builder(context)
-
-            # Inject product description strongly into BOTH system and user prompts
-            if context.get("product_description"):
-                desc = context["product_description"].strip()
-                system_prompt += (
-                    "\n\n---\nDESCRIPTION PRODUIT (source de verite — prioritaire) :\n"
-                    + desc
-                    + "\n\nTous les textes generes DOIVENT etre ancres dans cette description. "
-                    "Les benefices, promesses, caracteristiques et arguments doivent en deriver directement. "
-                    "Ne pas inventer d'elements absents de cette description."
-                )
-                user_prompt = (
-                    f"DESCRIPTION PRODUIT (a respecter absolument dans tous tes textes) :\n{desc}\n\n"
-                    + user_prompt
-                )
-
-            # Inject marketing angles strongly into BOTH system and user prompts
-            if context.get("marketing_angles"):
-                angles = context["marketing_angles"].strip()
-                system_prompt += (
-                    "\n\n---\nANGLES MARKETING OBLIGATOIRES :\n"
-                    + angles
-                    + "\n\nCes angles sont le coeur du message. Chaque texte genere DOIT reflechir ces angles directement — dans le choix des mots, des promesses, des benefices et des accroches."
-                )
-                user_prompt = (
-                    f"ANGLES MARKETING A APPLIQUER (prioritaire sur tout le reste) :\n{angles}\n\n"
-                    "Tous les textes que tu generes ci-dessous DOIVENT integrer ces angles comme message central.\n\n"
-                    + user_prompt
-                )
-
-            # Send images only for steps that benefit from visual context
-            step_images = image_paths if (image_paths and step_id in VISION_STEPS) else None
-
-            result = await _call_with_retry(system_prompt, user_prompt, step_images)
-
-            # Inject static UI translations into global_texts (cart, delivery, settings)
-            if step_id == "global_texts":
-                static = get_static_ui_translations(
-                    context.get("language", "fr"),
-                    context.get("delivery_delay", ""),
-                )
-                for section, fields in static.items():
-                    if section not in result or not result[section]:
-                        result[section] = {}
-                    for key, val in fields.items():
-                        if not result[section].get(key):
-                            result[section][key] = val
-
+            result = await _generate_step(step_id, prompt_builder, context, image_paths)
             all_results[step_id] = result
             yield (step_id, "done", result)
         except Exception as e:
@@ -285,6 +347,7 @@ async def generate_single_section(
     delivery_delay: str = "3-5 jours ouvrés",
     return_policy_days: str = "30",
     marketing_angles: str | None = None,
+    market_brief: dict | None = None,
 ) -> AsyncGenerator[tuple[str, str, dict | None], None]:
     """Generate a single section's texts.
 
@@ -312,56 +375,13 @@ async def generate_single_section(
         "delivery_delay": delivery_delay,
         "return_policy_days": return_policy_days,
         "marketing_angles": marketing_angles or "",
+        "market_brief": market_brief or {},
     }
 
     yield (step_id, "generating", None)
 
     try:
-        system_prompt, user_prompt = prompt_builder(context)
-
-        if context.get("product_description"):
-            desc = context["product_description"].strip()
-            system_prompt += (
-                "\n\n---\nDESCRIPTION PRODUIT (source de verite — prioritaire) :\n"
-                + desc
-                + "\n\nTous les textes generes DOIVENT etre ancres dans cette description. "
-                "Les benefices, promesses, caracteristiques et arguments doivent en deriver directement. "
-                "Ne pas inventer d'elements absents de cette description."
-            )
-            user_prompt = (
-                f"DESCRIPTION PRODUIT (a respecter absolument dans tous tes textes) :\n{desc}\n\n"
-                + user_prompt
-            )
-
-        if context.get("marketing_angles"):
-            angles = context["marketing_angles"].strip()
-            system_prompt += (
-                "\n\n---\nANGLES MARKETING OBLIGATOIRES :\n"
-                + angles
-                + "\n\nCes angles sont le coeur du message. Chaque texte genere DOIT reflechir ces angles directement — dans le choix des mots, des promesses, des benefices et des accroches."
-            )
-            user_prompt = (
-                f"ANGLES MARKETING A APPLIQUER (prioritaire sur tout le reste) :\n{angles}\n\n"
-                "Tous les textes que tu generes ci-dessous DOIVENT integrer ces angles comme message central.\n\n"
-                + user_prompt
-            )
-
-        step_images = image_paths if (image_paths and step_id in VISION_STEPS) else None
-        result = await _call_with_retry(system_prompt, user_prompt, step_images)
-
-        if step_id == "global_texts":
-            static = get_static_ui_translations(
-                context.get("language", "fr"),
-                context.get("delivery_delay", ""),
-            )
-            for sec, fields in static.items():
-                if sec not in result or not result[sec]:
-                    result[sec] = {}
-                for key, val in fields.items():
-                    if not result[sec].get(key):
-                        result[sec][key] = val
-
-        yield (step_id, "done", result)
+        yield (step_id, "done", await _generate_step(step_id, prompt_builder, context, image_paths))
     except Exception as e:
         logger.error(f"Section {step_id} regeneration failed: {e}")
         yield (step_id, "error", {"error": str(e)})
@@ -373,13 +393,26 @@ async def _call_with_retry(
     image_paths: list[Path] | None = None,
     max_retries: int = 2,
 ) -> dict:
-    """Call OpenRouter with retry logic and exponential back-off on 429."""
+    """Call OpenRouter with retry logic and exponential back-off on 429.
+
+    The last attempt uses the fallback model when the provider itself is failing.
+    """
     last_error = None
     for attempt in range(max_retries + 1):
         try:
-            return await call_openrouter(system_prompt, user_prompt, image_paths)
+            provider_down = isinstance(last_error, OpenRouterError) and (
+                last_error.status in (408, 429) or last_error.status >= 500
+            )
+            # The free preset must stay free
+            backup = provider_down and attempt == max_retries and not _is_free_model(settings.text_model)
+            return await call_openrouter(
+                system_prompt, user_prompt, image_paths, model=FALLBACK_MODEL if backup else None
+            )
         except Exception as e:
             last_error = e
+            # A bad key or an empty balance will not fix itself by retrying
+            if isinstance(e, OpenRouterError) and e.status in (401, 402):
+                raise
             if attempt < max_retries:
                 # Back-off longer on rate-limit errors (429)
                 delay = 15 if "429" in str(e) else 3

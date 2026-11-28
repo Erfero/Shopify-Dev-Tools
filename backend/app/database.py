@@ -9,11 +9,15 @@ Tables:
   - review_history   (for loox review generator history)
   - theme_history    (for shopify theme customizer history)
 """
+import asyncio
+import functools
 import logging
 import os
+import uuid
 from pathlib import Path
 
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncEngine
 
 _logger = logging.getLogger(__name__)
@@ -41,6 +45,11 @@ if _DATABASE_URL:
     _DATABASE_URL = urlunparse(parsed._replace(query=clean_query))
     if ssl_mode in ("require", "verify-ca", "verify-full"):
         _connect_args["ssl"] = "require"
+    # Hosted Postgres usually sits behind a connection pooler (PgBouncer), where reused
+    # prepared statements fail at random ("prepared statement already exists").
+    _connect_args["statement_cache_size"] = 0
+    _connect_args["prepared_statement_name_func"] = lambda: f"__asyncpg_{uuid.uuid4()}__"
+    _connect_args["timeout"] = 20
 
 if not _DATABASE_URL:
     _db_path = Path("./data/shopify_tools.db")
@@ -58,6 +67,21 @@ _engine: AsyncEngine = create_async_engine(
     pool_pre_ping=True,
     pool_recycle=300,
 )
+
+
+def _retry_when_unreachable(func):
+    """Retry a read when the database is waking up or just dropped the connection."""
+    @functools.wraps(func)
+    async def wrapper(*args, **kwargs):
+        for delay in (0.5, 2, 4):
+            try:
+                return await func(*args, **kwargs)
+            except (DBAPIError, OSError, asyncio.TimeoutError) as e:
+                _logger.warning("%s failed, retrying in %ss: %s", func.__name__, delay, e)
+                await asyncio.sleep(delay)
+        return await func(*args, **kwargs)
+    return wrapper
+
 
 # ── Schema ────────────────────────────────────────────────────────────────────
 
@@ -242,6 +266,7 @@ CREATE TABLE IF NOT EXISTS activity_log (
 
 # ── Init ──────────────────────────────────────────────────────────────────────
 
+@_retry_when_unreachable
 async def init_db() -> None:
     """Create all tables if they don't exist."""
     ddl = _CREATE_TABLES_PG if not _IS_SQLITE else _CREATE_TABLES
@@ -684,6 +709,7 @@ async def create_user(id: str, email: str, password_hash: str, is_approved: bool
         )
 
 
+@_retry_when_unreachable
 async def get_user_by_email(email: str) -> dict | None:
     async with _engine.connect() as conn:
         row = (await conn.execute(
@@ -695,6 +721,7 @@ async def get_user_by_email(email: str) -> dict | None:
     return {"id": row[0], "email": row[1], "password_hash": row[2], "is_approved": bool(row[3]), "is_admin": bool(row[4]), "created_at": str(row[5]), "display_name": row[6] or ""}
 
 
+@_retry_when_unreachable
 async def get_user_by_id(id: str) -> dict | None:
     async with _engine.connect() as conn:
         row = (await conn.execute(
@@ -798,9 +825,11 @@ async def delete_user(id: str) -> None:
 # ── Password reset functions ───────────────────────────────────────────────────
 
 async def create_reset_request(email: str, code: str) -> None:
-    import datetime, uuid as _uuid
-    request_id = str(_uuid.uuid4())
-    expires_at = (datetime.datetime.utcnow() + datetime.timedelta(hours=24)).isoformat(timespec="seconds")
+    import datetime
+    request_id = str(uuid.uuid4())
+    expires_at = datetime.datetime.utcnow() + datetime.timedelta(hours=24)
+    if _IS_SQLITE:
+        expires_at = expires_at.isoformat(timespec="seconds")  # TEXT column; Postgres needs a real datetime
     async with _engine.begin() as conn:
         await conn.execute(text("DELETE FROM password_resets WHERE email = :email"), {"email": email})
         await conn.execute(

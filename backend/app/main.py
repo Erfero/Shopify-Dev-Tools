@@ -6,10 +6,12 @@ from datetime import datetime, timedelta
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.config import settings
 from app.database import init_db, cleanup_old_output_zips
+from app.services.model_watch import watch_models
 from app.routers import health, reviews, theme
 from app.routers.images import router as images_router
 from app.routers.theme import evict_expired_sessions
@@ -74,9 +76,14 @@ async def lifespan(app: FastAPI):
     else:
         logger.info("✅ API_TOKEN configured — endpoints protected.")
 
+    if settings.jwt_secret.startswith("change-me"):
+        logger.warning("⚠️  JWT_SECRET is not set — anyone can forge a login token. Set it in production.")
+
     cleanup_task = asyncio.create_task(_cleanup_temp_loop())
+    models_task = asyncio.create_task(watch_models())
     yield
     cleanup_task.cancel()
+    models_task.cancel()
 
 
 app = FastAPI(
@@ -100,6 +107,44 @@ def _build_origins() -> list[str]:
             origins.add(o)
     return list(origins)
 
+
+class UnexpectedErrorMiddleware:
+    """Turn a crash into a JSON answer.
+
+    Without it the error response is produced outside CORSMiddleware: the browser hides it
+    and the user only sees "Impossible de contacter le serveur".
+    """
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        started = False
+
+        async def tracked_send(message):
+            nonlocal started
+            started = started or message["type"] == "http.response.start"
+            await send(message)
+
+        try:
+            await self.app(scope, receive, tracked_send)
+        except Exception:
+            if started:
+                raise
+            logger.exception("Unexpected error on %s %s", scope["method"], scope["path"])
+            response = JSONResponse(
+                {"detail": "Le serveur a rencontré un problème. Réessayez dans quelques secondes."},
+                status_code=503,
+            )
+            await response(scope, receive, send)
+
+
+# Must be added before CORS so that its answers also get the CORS headers
+app.add_middleware(UnexpectedErrorMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_build_origins(),

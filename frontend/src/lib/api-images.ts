@@ -1,13 +1,5 @@
-import { getToken } from "@/lib/auth";
-
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
-
-function apiFetch(url: string, options: RequestInit = {}): Promise<Response> {
-  const token = getToken();
-  const headers = new Headers(options.headers as HeadersInit | undefined);
-  if (token) headers.set("Authorization", `Bearer ${token}`);
-  return fetch(url, { ...options, headers });
-}
+import { apiFetch } from "@/lib/api-fetch";
+import { API_BASE } from "@/lib/config";
 
 export interface ImageResult {
   id: string;

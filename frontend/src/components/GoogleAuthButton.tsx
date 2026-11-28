@@ -3,8 +3,8 @@
 import { GoogleOAuthProvider, GoogleLogin, CredentialResponse } from "@react-oauth/google";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { API_BASE } from "@/lib/config";
-import { setToken, setUser, updateActivity } from "@/lib/auth";
+import { postAuth } from "@/lib/api-fetch";
+import { saveSession, updateActivity, nextPath, AuthResponse } from "@/lib/auth";
 
 const GOOGLE_CLIENT_ID = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID ?? "";
 
@@ -23,22 +23,11 @@ export function GoogleAuthButton({ onError, text = "signin_with" }: Props) {
     if (!response.credential) return;
     setLoading(true);
     try {
-      const res = await fetch(`${API_BASE}/api/auth/google`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ credential: response.credential }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        onError?.(data.detail || "Connexion Google échouée.");
-        return;
-      }
-      setToken(data.access_token, true);
-      setUser({ email: data.email ?? "", is_admin: data.is_admin, display_name: data.display_name ?? "" }, true);
+      saveSession(await postAuth<AuthResponse>("google", { credential: response.credential }), true);
       updateActivity();
-      router.replace("/");
-    } catch {
-      onError?.("Impossible de contacter le serveur.");
+      router.replace(nextPath());
+    } catch (err) {
+      onError?.(err instanceof Error ? err.message : "Connexion Google échouée.");
     } finally {
       setLoading(false);
     }

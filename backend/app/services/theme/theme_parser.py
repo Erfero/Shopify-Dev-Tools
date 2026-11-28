@@ -80,6 +80,18 @@ def extract_theme(zip_file_path: Path) -> ThemeStructure:
     return structure
 
 
+def load_editable_files(structure: ThemeStructure) -> None:
+    """(Re)read the editable JSON files of a theme from disk."""
+    for rel_path in EDITABLE_JSON_FILES:
+        file_path = structure.extract_dir / rel_path
+        if file_path.exists():
+            try:
+                data, comment = read_theme_json(file_path)
+                structure.parsed_files[rel_path] = (data, comment, detect_json_format(file_path))
+            except ValueError:
+                pass  # Keep the previous entry if the file is not valid JSON
+
+
 def _find_theme_root(extract_dir: Path) -> Path:
     """Find the actual theme root directory.
 

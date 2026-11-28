@@ -994,6 +994,9 @@ export function GeneratedDataEditor({
             </AccordionTrigger>
             <AccordionContent className="space-y-4 pb-4">
 
+              <Field label="Phrase sous le nom du produit" value={pp.tagline || ""} onChange={(v) => update(["product_page", "tagline"], v)} />
+              <Field label="Titre au-dessus des vidéos" value={pp.ugc_heading || ""} onChange={(v) => update(["product_page", "ugc_heading"], v)} />
+
               <Section title="Icônes produit" open={openPpSection === "benefits"} onToggle={() => toggleSection(openPpSection, setOpenPpSection, "benefits")}>
                 {(pp.product_benefits || []).map((b: { short_title: string; description: string }, i: number) => (
                   <div key={i} className="space-y-2 border-b pb-2 last:border-0 last:pb-0">
@@ -1013,8 +1016,8 @@ export function GeneratedDataEditor({
                 <RichTextField label="Texte" value={pp.how_it_works?.text || ""} onChange={(v) => update(["product_page", "how_it_works", "text"], v)} />
               </Section>
 
-              <Section title="Adoption (social proof)" open={openPpSection === "adoption"} onToggle={() => toggleSection(openPpSection, setOpenPpSection, "adoption")}>
-                <Field label="Titre (ex: +9860 personnes l'ont adopté)" value={pp.adoption?.heading || ""} onChange={(v) => update(["product_page", "adoption", "heading"], v)} />
+              <Section title="Caractéristiques / ingrédients" open={openPpSection === "adoption"} onToggle={() => toggleSection(openPpSection, setOpenPpSection, "adoption")}>
+                <Field label="Titre" value={pp.adoption?.heading || ""} onChange={(v) => update(["product_page", "adoption", "heading"], v)} />
                 <RichTextField label="Texte" value={pp.adoption?.text || ""} onChange={(v) => update(["product_page", "adoption", "text"], v)} />
               </Section>
 

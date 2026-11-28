@@ -1,3 +1,6 @@
+from app.prompts.copy_style import FINAL_CHECK, STYLE_GUIDE, build_product_context
+
+
 def build_faq_prompt(context: dict) -> tuple[str, str]:
     """Prompt FAQ — schéma identique à mock_generator.py / theme_modifier.py.
 
@@ -46,84 +49,50 @@ def build_faq_prompt(context: dict) -> tuple[str, str]:
     }
     faq_title = _faq_titles.get(lang2, "FAQ")
 
-    # ── Example questions/answers per language ─────────────────────────────────
-    _examples = {
-        "fr": ("Ça marche vraiment ?", "Combien de temps pour voir des résultats ?"),
-        "en": ("Does it really work?", "How long to see results?"),
-        "de": ("Funktioniert das wirklich?", "Wie lange bis Ergebnisse sichtbar sind?"),
-        "da": ("Virker det virkelig?", "Hvor lang tid før resultater?"),
-        "sv": ("Fungerar det verkligen?", "Hur lång tid för att se resultat?"),
-        "no": ("Fungerer det virkelig?", "Hvor lang tid før resultater?"),
-        "fi": ("Toimiiko se oikeasti?", "Kuinka kauan tuloksiin menee?"),
-        "es": ("¿Funciona de verdad?", "¿Cuánto tiempo para ver resultados?"),
-        "pt": ("Funciona mesmo?", "Quanto tempo para ver resultados?"),
-        "it": ("Funziona davvero?", "Quanto tempo per vedere i risultati?"),
-        "nl": ("Werkt het echt?", "Hoe lang duurt het voor resultaten?"),
-        "pl": ("Czy to naprawdę działa?", "Ile czasu zajmuje zobaczenie wyników?"),
-        "ru": ("Это действительно работает?", "Сколько времени до результатов?"),
-    }
-    ex_q1, ex_q2 = _examples.get(lang2, ("Does it work?", "How long for results?"))
-
-    system = f"""You are an expert e-commerce customer service specialist. You create relevant and detailed FAQs.
+    system = f"""You write the FAQ of online stores. Your answers are so simple that anyone understands them at once, and they remove the last doubt before buying.
 
 CRITICAL LANGUAGE RULE — ABSOLUTE PRIORITY: {lang_instruction}
 Every single word in the output JSON must be in {_lang_name}. Questions, answers, title — ALL in {_lang_name}. This rule overrides everything else.
 
+{STYLE_GUIDE}
+
 FORMAT RULES:
 - Answers use richtext HTML (<p>, <strong>)
 - Questions are plain text, no HTML
-- Questions must be SHORT and natural: 5 to 10 words maximum
-- Each answer must contain at least two <strong> tags around impactful words/phrases
+- Questions must be SHORT and natural, the way a customer speaks: 5 to 10 words maximum
+- Each answer: 2 or 3 short sentences, with one or two <strong> tags around the most important words
 - Respond ONLY with valid JSON, no surrounding text"""
 
-    products = ", ".join(context["product_names"])
-    product = context["product_names"][0] if context["product_names"] else "Product"
-
-    user = f"""Store: {context['store_name']}
-Product(s): {products}
-{f"Description: {context['product_description']}" if context.get('product_description') else ""}
+    user = f"""{build_product_context(context)}
 
 LANGUAGE: {_lang_name} — {lang_instruction}
 
-Generate 5 frequently asked questions and answers for this product in {_lang_name}.
-Each question must be 5 to 10 words maximum. Short, natural, direct.
+Delivery time: {context.get('delivery_delay') or 'not given'} — Returns accepted within: {context.get('return_policy_days') or 'not given'} days
 
+Write the 5 questions a customer really asks before buying this product, with their answers, in {_lang_name}.
 Respond in JSON with this EXACT schema:
 
 {{
   "faq": {{
     "title": "{faq_title}",
     "items": [
-      {{
-        "question": "{ex_q1}",
-        "answer": "<p>Detailed answer with <strong>impactful expression</strong> and <strong>strong word</strong>.</p>"
-      }},
-      {{
-        "question": "{ex_q2}",
-        "answer": "<p>Detailed HTML answer with <strong>striking phrase</strong>.</p>"
-      }},
-      {{
-        "question": "Short question 3 in {_lang_name}?",
-        "answer": "<p>HTML answer with <strong>strong expression</strong>.</p>"
-      }},
-      {{
-        "question": "Short question 4 in {_lang_name}?",
-        "answer": "<p>HTML answer with <strong>action verb</strong>.</p>"
-      }},
-      {{
-        "question": "Short question 5 in {_lang_name}?",
-        "answer": "<p>HTML answer with <strong>impactful word</strong>.</p>"
-      }}
+      {{"question": "What does it do for me? (main benefit / marketing angle)", "answer": "<p>Simple answer with <strong>the main benefit</strong>.</p>"}},
+      {{"question": "How do I use it / how does it work?", "answer": "<p>The gestures in order, <strong>very simply</strong>.</p>"}},
+      {{"question": "Is it made for me? (who it is for)", "answer": "<p>Simple answer with <strong>important words</strong>.</p>"}},
+      {{"question": "A real doubt before buying this product", "answer": "<p>Honest answer that reassures, with <strong>important words</strong>.</p>"}},
+      {{"question": "Delivery and returns", "answer": "<p>Delivery time and returns, only with <strong>the information above</strong>.</p>"}}
     ]
   }}
 }}
 
 CONSTRAINTS:
 - Exactly 5 items in faq.items
+- The texts above are instructions: replace them with real questions and answers, never copy them
 - ALL text MUST be in {_lang_name} — title, questions, answers
 - The title must be exactly: "{faq_title}"
 - Questions: plain text, NO HTML, 5 to 10 words each
-- Answers: HTML with <p> and <strong> — at least two <strong> per answer
-- Specific to product: {product}"""
+- Answers: HTML with <p> and <strong>
+
+{FINAL_CHECK}"""
 
     return system, user

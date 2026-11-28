@@ -1,3 +1,6 @@
+from app.prompts.copy_style import FINAL_CHECK, STYLE_GUIDE, build_product_context, image_note
+
+
 _STATIC_UI: dict[str, dict] = {
     "fr": {
         "cart": {
@@ -326,20 +329,21 @@ def build_global_texts_prompt(context: dict) -> tuple[str, str]:
       settings: {}  (géré par traductions fixes côté serveur)
 
     POLITIQUE LANGUE :
-      FR → header vide, trust_badges=[], newsletter vide (le theme Story gere nativement)
+      FR → timer vide, trust_badges=[], newsletter vide (le theme Story gere nativement)
       13 langues hardcodées → ui vide (theme_modifier applique ses propres dicts)
       Toutes autres langues → header + footer + ui traduits dans la langue cible
     """
 
-    system = """Tu es un expert en copywriting e-commerce Shopify.
-Tu génères du contenu pour les éléments globaux du thème (header, footer, panier).
+    system = f"""Tu écris les textes communs d'une boutique Shopify (bandeau du haut, pied de page).
 Les trust_badges.description sont du HTML inline (<strong> uniquement, pas de <p>).
 Les autres champs sont du texte simple sauf brand_text (HTML <p><strong>).
 Tu réponds UNIQUEMENT en JSON valide, sans texte autour.
 
 RÈGLE QUALITÉ LINGUISTIQUE ABSOLUE : Tous les textes générés doivent être rédigés avec une orthographe et une grammaire parfaites dans la langue demandée. Zéro faute d'orthographe, de grammaire ou d'accent. Cette règle est prioritaire sur toutes les autres.
 
-RÈGLE GRAS OBLIGATOIRE : Dans brand_text et trust_badges.description (champs HTML), tu DOIS placer en <strong>...</strong> les expressions et mots d'impact — c'est-à-dire les mots forts, verbes d'action et tournures percutantes qui frappent l'esprit du lecteur et donnent de la puissance au texte."""
+{STYLE_GUIDE}
+
+Dans brand_text et trust_badges.description (champs HTML), mets en <strong>...</strong> les mots les plus importants."""
 
     products = ", ".join(context["product_names"])
     store = context["store_name"]
@@ -366,46 +370,38 @@ RÈGLE GRAS OBLIGATOIRE : Dans brand_text et trust_badges.description (champs HT
     lang2 = lang[:2].lower()
     lang_note = _lang_notes.get(lang2) or f"CRITICAL: Generate ALL texts in the language '{lang}' (ISO code: {lang2}). Use perfect grammar, spelling and all required accents/special characters. Do NOT write any French, English or German text — ONLY the target language."
 
-    image_note = """
-IMPORTANT : Des images du produit sont jointes. Adapte les textes globaux au produit RÉEL.
-""" if context.get("has_images") else ""
-
     is_hardcoded = lang2 in _HARDCODED_LANGS
 
-    # Pour le français, header et newsletter restent vides (le thème Story les gère nativement)
+    marquee = '"announcement_marquee": "[Bandeau défilant EN MAJUSCULES, 3 à 8 mots : le bénéfice principal du produit, dans la langue cible]"'
+    # Pour le français, timer, badges et newsletter restent vides (le thème Story les gère nativement)
     if is_fr:
-        header_instruction = """  "header": {{
-    "announcement_timer": "",
-    "announcement_marquee": ""
-  }},"""
-        footer_badges_instruction = '  "trust_badges": [],'
-        newsletter_instruction = """    "newsletter_heading": "",
-    "newsletter_text": "","""
-        link_list_instruction = '  "link_list_headings": [],'
-        lang_constraint = "- Pour le français : laisse VIDES announcement_timer, announcement_marquee, trust_badges, newsletter_heading, newsletter_text, link_list_headings. Génère uniquement brand_text."
+        header_instruction = f'"header": {{"announcement_timer": "", {marquee}}},'
+        footer_badges_instruction = '"trust_badges": [],'
+        newsletter_instruction = '"newsletter_heading": "", "newsletter_text": "",'
+        link_list_instruction = '"link_list_headings": []'
+        lang_constraint = "- Pour le français : laisse VIDES announcement_timer, trust_badges, newsletter_heading, newsletter_text, link_list_headings. Génère uniquement announcement_marquee et brand_text."
     else:
-        header_instruction = f"""  "header": {{
-    "announcement_timer": "[ALL-CAPS short promotional offer — translate to target language]",
-    "announcement_marquee": "[ALL-CAPS scrolling trust text, pipe-separated — translate to target language]"
-  }},"""
-        footer_badges_instruction = """  "trust_badges": [
-      {{"heading": "[Fast Delivery — translate]", "description": "[Tracked shipping in <strong>2-5 business days</strong> — translate]"}},
-      {{"heading": "[Secure Payment — translate]", "description": "[<strong>100% secure</strong> SSL-encrypted — translate]"}},
-      {{"heading": "[Satisfaction Guaranteed — translate]", "description": "[Free returns within <strong>30 days</strong> — translate]"}},
-      {{"heading": "[Customer Support — translate]", "description": "[Team available <strong>7 days a week</strong> — translate]"}}
-    ],"""
-        newsletter_instruction = f"""    "newsletter_heading": "[ALL-CAPS newsletter headline with store name {store.upper()} — translate to target language]",
-    "newsletter_text": "[Newsletter incentive text with <strong>-10%</strong> discount offer — translate to target language]","""
-        link_list_instruction = '  "link_list_headings": ["[IMPORTANT INFORMATION — translate to target language]", "[LEGAL INFORMATION — translate to target language]"],'
-        lang_constraint = f"- OBLIGATION ABSOLUE : TOUS les textes doivent être dans la langue cible ({lang}). Remplace CHAQUE placeholder [... — translate] par ton texte généré dans la langue cible. N'écris aucun mot en français, anglais ou allemand."
+        delay = context.get("delivery_delay") or "3-5 business days"
+        return_days = context.get("return_policy_days") or "30"
+        header_instruction = f'"header": {{"announcement_timer": "[ALL-CAPS short promotional offer — translate to target language]", {marquee}}},'
+        footer_badges_instruction = f'''"trust_badges": [
+      {{"heading": "[Fast Delivery — translate]", "description": "[Tracked shipping in <strong>{delay}</strong> — translate]"}},
+      {{"heading": "[Secure Payment — translate]", "description": "[Your payment is <strong>protected</strong> — translate]"}},
+      {{"heading": "[Easy Returns — translate]", "description": "[You can send it back within <strong>{return_days} days</strong> — translate]"}},
+      {{"heading": "[Customer Support — translate]", "description": "[Our team <strong>answers you</strong> — translate]"}}
+    ],'''
+        newsletter_instruction = f'''"newsletter_heading": "[ALL-CAPS newsletter headline with store name {store.upper()} — translate to target language]",
+    "newsletter_text": "[Newsletter incentive text with <strong>-10%</strong> discount offer — translate to target language]",'''
+        link_list_instruction = '"link_list_headings": ["[IMPORTANT INFORMATION — translate to target language]", "[LEGAL INFORMATION — translate to target language]"]'
+        lang_constraint = f"- OBLIGATION ABSOLUE : TOUS les textes doivent être dans la langue cible ({lang}). Remplace CHAQUE placeholder [...] par ton texte généré dans la langue cible. Aucun mot dans une autre langue."
 
     # For languages without hardcoded static labels, ask the AI to translate them.
     # For the 13 fully-localised languages, keep ui empty (theme_modifier uses its own dicts).
     if is_hardcoded:
-        ui_instruction = '  "ui": {},'
+        ui_instruction = '"ui": {},'
         ui_constraint = '- Laisse "ui" vide : les libellés statiques sont gérés côté serveur pour cette langue.'
     else:
-        ui_instruction = f"""  "ui": {{
+        ui_instruction = f""""ui": {{
     "buy_button": "BUY NOW",
     "cart_button": "BUY NOW",
     "product_card_button": "Add to cart",
@@ -448,19 +444,17 @@ IMPORTANT : Des images du produit sont jointes. Adapte les textes globaux au pro
   * Keep "4.8/5" and "9860" as numbers, do not change them
   * "🔐 Secure Payment" part of cart_footer: translate "Secure Payment" only"""
 
-    user = f"""Boutique : {store}
-Email : {context['store_email']}
-Produit(s) : {products}
-{f"Description : {context['product_description']}" if context.get('product_description') else ""}
+    user = f"""{build_product_context(context)}
+
 {lang_note}
-{image_note}
+{image_note(context)}
 Génère les textes globaux du thème Shopify. Réponds en JSON avec ce schéma EXACT :
 
 {{
   {header_instruction}
   "footer": {{
     {footer_badges_instruction}
-    "brand_text": "<p><strong>{store}</strong> [brand description with impact words in <strong> — translate to target language]</p>",
+    "brand_text": "<p><strong>{store}</strong> [2 phrases simples : ce que la boutique vend et ce que le produit apporte au client, avec l'angle principal — dans la langue cible]</p>",
     {newsletter_instruction}
     {link_list_instruction}
   }},
@@ -473,9 +467,11 @@ Génère les textes globaux du thème Shopify. Réponds en JSON avec ce schéma 
 CONTRAINTES :
 {lang_constraint}
 {ui_constraint}
-- brand_text est du HTML avec <p> et plusieurs <strong> sur le nom de marque et les promesses clés
+- brand_text est du HTML avec <p> et <strong> sur le nom de la boutique et l'avantage principal
 - trust_badges.description utilisent uniquement <strong> (pas de <p>) — chaque badge doit avoir un <strong>
 - Les champs cart, delivery, settings doivent rester VIDES (objets vides {{}}) — ils sont gérés par des traductions fixes côté serveur
-- Adapte le vocabulaire au produit : {products}"""
+- Adapte le vocabulaire au produit : {products}
+
+{FINAL_CHECK}"""
 
     return system, user

@@ -6,9 +6,10 @@ import uuid
 from pathlib import Path
 from typing import Optional
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel
 
+from app.auth import verify_token
 from app.config import settings
 from app.services.images.analyzer import analyze_product_image
 from app.services.images.generator import generate_dalle_images
@@ -17,7 +18,7 @@ from app.services.images.shopify_uploader import upload_image_to_shopify
 from app.services.images.stock_searcher import search_oriented
 
 logger = logging.getLogger(__name__)
-router = APIRouter(prefix="/api/images", tags=["images"])
+router = APIRouter(prefix="/api/images", tags=["images"], dependencies=[Depends(verify_token)])
 
 
 # ── Schema ────────────────────────────────────────────────────────────────────

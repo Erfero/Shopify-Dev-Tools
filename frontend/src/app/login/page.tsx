@@ -4,8 +4,8 @@ import { useState, useRef, useEffect } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Layers, Loader2, Eye, EyeOff } from "lucide-react";
-import { API_BASE } from "@/lib/config";
-import { setToken, setUser, updateActivity, REMEMBER_KEY } from "@/lib/auth";
+import { postAuth, wakeServer } from "@/lib/api-fetch";
+import { saveSession, updateActivity, nextPath, AuthResponse, REMEMBER_KEY } from "@/lib/auth";
 import { GoogleAuthButton } from "@/components/GoogleAuthButton";
 
 export default function LoginPage() {
@@ -21,6 +21,13 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [loadingSeconds, setLoadingSeconds] = useState(0);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const [expired, setExpired] = useState(false);
+
+  // Wake the server while the user types, so that the login itself is fast
+  useEffect(() => {
+    wakeServer();
+    setExpired(new URLSearchParams(window.location.search).has("next"));
+  }, []);
 
   useEffect(() => {
     if (loading) {
@@ -43,29 +50,18 @@ export default function LoginPage() {
     setError("");
     setLoading(true);
     try {
-      const res = await fetch(`${API_BASE}/api/auth/login`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.detail || "Erreur de connexion.");
-        return;
-      }
-      setToken(data.access_token, remember);
-      setUser({ email, is_admin: data.is_admin, display_name: data.display_name ?? "" }, remember);
+      saveSession(await postAuth<AuthResponse>("login", { email, password }), remember);
       updateActivity();
-      router.replace("/");
-    } catch {
-      setError("Impossible de contacter le serveur. Veuillez réessayer.");
+      router.replace(nextPath());
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Erreur de connexion.");
     } finally {
       setLoading(false);
     }
   }
 
   const loadingLabel =
-    loadingSeconds >= 8 ? "Démarrage du serveur (~30s)…" :
+    loadingSeconds >= 8 ? `Le serveur se réveille, patientez (~1 min)… ${loadingSeconds}s` :
     loadingSeconds >= 3 ? "Connexion en cours…" :
     "Se connecter";
 
@@ -148,6 +144,12 @@ export default function LoginPage() {
               <span className="ml-1 text-xs opacity-60">{remember ? "(30 jours)" : "(4h d'inactivité)"}</span>
             </span>
           </label>
+
+          {expired && !error && (
+            <p className="rounded-xl border border-border/60 bg-foreground/[0.03] px-3.5 py-2.5 text-sm text-muted-foreground">
+              Votre session a expiré. Connectez-vous pour reprendre où vous en étiez.
+            </p>
+          )}
 
           {error && (
             <p className="rounded-xl border border-red-500/20 bg-red-500/5 px-3.5 py-2.5 text-sm text-red-500">

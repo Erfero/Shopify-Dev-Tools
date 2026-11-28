@@ -5,27 +5,27 @@ import type { GenerationStep } from "@/lib/api-theme";
 import { Loader2, CheckCircle2, XCircle } from "lucide-react";
 
 const STEP_LABELS: Record<string, string> = {
-  colors: "Palette de couleurs",
+  research: "Recherche des angles marketing",
   homepage: "Page d'accueil",
   product_page: "Page produit",
   faq: "Questions frequentes",
   reviews: "Avis clients",
-  legal_pages: "Pages legales",
   story_page: "Notre histoire",
   global_texts: "Textes globaux",
+  language: "Vérification de la langue",
   preview: "Previsualisation",
   complete: "Termine",
 };
 
 const ALL_STEPS = [
-  "colors",
+  "research",
   "homepage",
   "product_page",
-  "faq",
   "reviews",
-  "legal_pages",
+  "faq",
   "story_page",
   "global_texts",
+  "language",
   "preview",
 ];
 

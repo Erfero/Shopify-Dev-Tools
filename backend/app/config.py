@@ -3,33 +3,39 @@ from pathlib import Path
 from typing import Optional
 
 # ── Model presets shared by both tools ────────────────────────────────────────
-# free        → Llama 3.3 70B (text) + Llama 4 Maverick (vision) — 0$/génération
-# paid        → Mistral Small 3.2 (text) + Llama 4 Maverick (vision)
-# paid_premium → Gemini 2.5 Flash (text+vision)
-# best        → Claude 3.7 Sonnet (text+vision)
+# free         → Gemma 4 31B (text+vision) — 0$/génération
+# paid         → Mistral Small 3.2 (text) + Llama 4 Maverick (vision)
+# paid_premium → Gemini 3.5 Flash Lite (text+vision)
+# best         → Claude Sonnet 5.5 (text+vision)
 MODEL_PRESETS = {
     "free": {
-        "text_model": "meta-llama/llama-3.3-70b-instruct:free",
-        "vision_model": "meta-llama/llama-4-maverick:free",
+        "text_model": "google/gemma-4-31b-it:free",
+        "vision_model": "google/gemma-4-31b-it:free",
     },
     "paid": {
         "text_model": "mistralai/mistral-small-3.2-24b-instruct",
         "vision_model": "meta-llama/llama-4-maverick",
     },
     "paid_premium": {
-        "text_model": "google/gemini-2.5-flash",
-        "vision_model": "google/gemini-2.5-flash",
+        "text_model": "google/gemini-3.5-flash-lite",
+        "vision_model": "google/gemini-3.5-flash-lite",
     },
     "best": {
-        "text_model": "anthropic/claude-3.7-sonnet",
-        "vision_model": "anthropic/claude-3.7-sonnet",
+        "text_model": "anthropic/claude-sonnet-5.5",
+        "vision_model": "anthropic/claude-sonnet-5.5",
     },
     # Review generator legacy presets
     "paid_budget": {
         "text_model": "meta-llama/llama-3.3-70b-instruct",
-        "vision_model": "anthropic/claude-3.7-sonnet",
+        "vision_model": "google/gemini-3.5-flash-lite",
     },
 }
+
+# Used when OpenRouter no longer serves the configured model
+FALLBACK_MODEL = "google/gemini-3.5-flash-lite"
+
+# {retired model: model used instead} — filled by services/model_watch.py
+MODEL_REPLACEMENTS: dict[str, str] = {}
 
 
 class Settings(BaseSettings):
@@ -39,6 +45,7 @@ class Settings(BaseSettings):
     ai_model: str = ""            # Override: if set, used for all text calls
     ai_vision_model: str = ""     # Override: if set, used for all vision calls
     use_mock: bool = False
+    web_research: bool = True     # Search the web for marketing angles before writing a theme
     frontend_url: str = "http://localhost:3000"
     database_url: str = ""        # If set, uses PostgreSQL; else SQLite
 
@@ -73,15 +80,23 @@ class Settings(BaseSettings):
 
     @property
     def text_model(self) -> str:
-        """Model for text-only generation."""
+        """Model for text-only generation, replaced automatically when it is retired."""
+        return MODEL_REPLACEMENTS.get(self.configured_text_model, self.configured_text_model)
+
+    @property
+    def vision_model(self) -> str:
+        """Model for vision (image + text) generation, replaced automatically when it is retired."""
+        return MODEL_REPLACEMENTS.get(self.configured_vision_model, self.configured_vision_model)
+
+    @property
+    def configured_text_model(self) -> str:
         if self.ai_model:
             return self.ai_model
         preset = MODEL_PRESETS.get(self.ai_preset, MODEL_PRESETS["free"])
         return preset["text_model"]
 
     @property
-    def vision_model(self) -> str:
-        """Model for vision (image + text) generation."""
+    def configured_vision_model(self) -> str:
         if self.ai_vision_model:
             return self.ai_vision_model
         preset = MODEL_PRESETS.get(self.ai_preset, MODEL_PRESETS["free"])

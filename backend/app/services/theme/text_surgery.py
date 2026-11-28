@@ -2,80 +2,128 @@
 Text Surgery — safe in-place text replacement for Shopify theme JSON files.
 
 Instead of: json.loads() → modify dict → json.dumps()   (rewrites every byte)
-We do:      find "field":"old_text" in raw file → replace with "field":"new_text"
+We do:      locate the exact value in the raw file by its path → replace only that value
 
 This guarantees:
   • Every byte outside the replaced text is preserved exactly as the original
   • \\/ URL escaping, Unicode encoding, formatting — all untouched
-  • Only the specific text content changes
+  • Two fields holding the same text are never confused with one another
 """
 import json
+import re
+from json.decoder import scanstring
 from pathlib import Path
+
+from app.utils.json_handler import COMMENT_PATTERN
+
+JsonPath = tuple  # e.g. ("sections", "main", "blocks", "abc", "settings", "heading")
+
+_SPACE = re.compile(r"[ \t\r\n]*")
+_SCALAR = re.compile(r"[^\s,\]}]+")
 
 
 def _encode(value: str) -> str:
-    """JSON-encode a string value for raw-content search/replace.
+    """JSON-encode a string, with Shopify's forward-slash escaping convention (/ → \\/)."""
+    return json.dumps(value, ensure_ascii=False).replace("/", "\\/")
 
-    Returns the encoded form WITHOUT surrounding quotes,
-    with Shopify's forward-slash escaping convention (/ → \\/).
+
+def _scan(raw: str) -> tuple[dict[JsonPath, tuple[int, int]], dict[JsonPath, int]]:
+    """Return the position of every string value, and of the start of every object's content."""
+    strings: dict[JsonPath, tuple[int, int]] = {}
+    objects: dict[JsonPath, int] = {}
+
+    def skip(i: int) -> int:
+        return _SPACE.match(raw, i).end()
+
+    def value(i: int, path: JsonPath) -> int:
+        i = skip(i)
+        char = raw[i]
+        if char == '"':
+            _, end = scanstring(raw, i + 1, False)
+            strings[path] = (i, end)
+            return end
+        if char in "{[":
+            is_object = char == "{"
+            close = "}" if is_object else "]"
+            if is_object:
+                objects[path] = i + 1
+            i = skip(i + 1)
+            index = 0
+            while raw[i] != close:
+                key = index
+                if is_object:
+                    key, i = scanstring(raw, i + 1, False)
+                    i = skip(i) + 1  # the colon
+                i = skip(value(i, path + (key,)))
+                if raw[i] == ",":
+                    i = skip(i + 1)
+                index += 1
+            return i + 1
+        return _SCALAR.match(raw, i).end()
+
+    header = COMMENT_PATTERN.match(raw)
+    value(header.end() if header else 0, ())
+    return strings, objects
+
+
+def apply_edits(file_path: Path, edits: dict[JsonPath, str]) -> int:
+    """Set the given text values in a JSON file, in place. Returns the number applied.
+
+    A field that does not exist yet is added to its settings object, as long as that object exists.
     """
-    encoded = json.dumps(value, ensure_ascii=False)[1:-1]  # strip outer quotes
-    encoded = encoded.replace("/", "\\/")
-    return encoded
-
-
-def _replace_once(raw: str, field: str, old_enc: str, new_enc: str) -> tuple[str, bool]:
-    """Replace one occurrence of a field:value pair in raw JSON text.
-
-    Tries both compact  ("field":"value")
-    and pretty-printed  ("field": "value") formats.
-    Also falls back to unescaped / for themes that don't use Shopify's \\/ convention.
-    Returns (new_raw, was_changed).
-    """
-    for sep in ('":"', '": "'):
-        replacement = f'"{field}{sep}{new_enc}"'
-        pattern = f'"{field}{sep}{old_enc}"'
-        if pattern in raw:
-            return raw.replace(pattern, replacement, 1), True
-        # Also try with unescaped / (some customer themes don't use Shopify's \/ convention)
-        if "\\/" in old_enc:
-            plain_pattern = f'"{field}{sep}{old_enc.replace("\\/", "/")}"'
-            if plain_pattern in raw:
-                return raw.replace(plain_pattern, replacement, 1), True
-    return raw, False
-
-
-def apply_replacements(file_path: Path, replacements: list[tuple[str, str, str]]) -> int:
-    """Apply a list of (field_name, old_value, new_value) to a file in-place.
-
-    • Skips entries where old == new or old is empty.
-    • Logs a warning if a replacement wasn't found in the file.
-    • Returns the number of replacements actually applied.
-    """
-    if not replacements or not file_path.exists():
+    if not edits or not file_path.exists():
         return 0
 
-    raw = file_path.read_text("utf-8")
-    applied = 0
+    raw = file_path.read_bytes().decode("utf-8")
+    strings, objects = _scan(raw)
 
-    for field, old_val, new_val in replacements:
-        # Allow empty→non-empty replacements (needed for headings set for first time)
-        if old_val == new_val:
-            continue
-        if not new_val:
-            continue
+    patches: list[tuple[int, int, str]] = []
+    for path, new in edits.items():
+        if path in strings:
+            start, end = strings[path]
+            patches.append((start, end, _encode(new)))
+        elif path and path[:-1] in objects:
+            start = objects[path[:-1]]
+            separator = "" if raw[_SPACE.match(raw, start).end()] == "}" else ","
+            patches.append((start, start, f"{_encode(path[-1])}:{_encode(new)}{separator}"))
 
-        old_enc = _encode(old_val)
-        new_enc = _encode(new_val)
+    # From the end to the beginning, so that earlier positions stay valid
+    for start, end, text in sorted(patches, key=lambda p: p[0], reverse=True):
+        raw = raw[:start] + text + raw[end:]
 
-        raw, changed = _replace_once(raw, field, old_enc, new_enc)
-        if changed:
-            applied += 1
-        # If not found: the value wasn't in the file (already different, or
-        # our mapping was wrong). We silently skip — the file stays intact.
-
-    if applied > 0:
-        # write_bytes() guarantees LF-only on all platforms (write_text() adds CRLF on Windows)
+    if patches:
+        # write_bytes() keeps line endings unchanged on all platforms (write_text() adds CRLF on Windows)
         file_path.write_bytes(raw.encode("utf-8"))
+    return len(patches)
 
-    return applied
+
+def _paths_by_identity(data) -> dict[int, JsonPath]:
+    """Map id(dict) → path, for every dict of a parsed file."""
+    found: dict[int, JsonPath] = {}
+
+    def walk(node, path: JsonPath) -> None:
+        if isinstance(node, dict):
+            found[id(node)] = path
+            for key, child in node.items():
+                walk(child, path + (key,))
+        elif isinstance(node, list):
+            for index, child in enumerate(node):
+                walk(child, path + (index,))
+
+    walk(data, ())
+    return found
+
+
+def apply_replacements(file_path: Path, data: dict, replacements: list[tuple[dict, str, str]]) -> int:
+    """Apply a list of (settings, field, new_value), where `settings` is a dict found inside `data`.
+
+    Updates both the file and `data`, so the parsed cache always matches the disk.
+    """
+    paths = _paths_by_identity(data)
+    edits: dict[JsonPath, str] = {}
+    for settings, field, new in replacements:
+        path = paths.get(id(settings))
+        if path is not None and field in settings:
+            edits[path + (field,)] = new
+            settings[field] = new
+    return apply_edits(file_path, edits)

@@ -34,7 +34,7 @@ RÈGLE N°4 — DONNER ENVIE SANS MENTIR
 
 RÈGLE N°5 — PAS DE PHRASES TOUTES FAITES
 - Pas de gabarit répété. Les titres ne commencent pas tous par un verbe à l'impératif et n'ont pas tous la même forme.
-- Pas de majuscule à chaque mot dans les titres (sauf règles propres à la langue, comme l'allemand).
+- Pas de majuscule à chaque mot dans les titres (sauf les titres de spécifications en 2 mots, et les règles propres à la langue, comme l'allemand).
 - Mots et formules interdits, et leurs équivalents dans toutes les langues : révélez, sublimez, libérez, transformez votre quotidien, rayonnez, boostez, optimisez, rituel, expérience unique, solution innovante, révolutionnaire, technologie avancée, formule avancée, haute performance, synergie, allié, incontournable, inégalé, d'exception, premium, ultime, optimal, qualité supérieure, conçu pour, grâce à sa formule unique, n'attendez plus.
 
 EXEMPLES POUR MONTRER LE TON (ne jamais les recopier, ce ne sont pas tes produits) :
@@ -73,6 +73,44 @@ def explains_usage(context: dict) -> bool:
 
 def style_guide(context: dict) -> str:
     return _STYLE_GUIDE.format(**(_WITH_USAGE if explains_usage(context) else _WITHOUT_USAGE))
+
+
+# Title of the specifications section, on the homepage and on the product page
+_SPECS_TITLE_FORMAT = {
+    "fr": "Le [nom court du produit] qu'il vous faut",
+    "en": "The [short product name] you need",
+    "de": "Das [Kurzproduktname], das Sie brauchen",
+    "es": "El [nombre corto] que necesita",
+    "it": "Il [nome breve] di cui ha bisogno",
+    "pt": "O [nome curto] que você precisa",
+    "nl": "De [korte productnaam] die u nodig hebt",
+    "da": "Den [korte produktnavn] du har brug for",
+    "sv": "Den [korta produktnamn] du behöver",
+    "no": "Den [korte produktnavn] du trenger",
+    "fi": "Se [lyhyt tuotenimi], jonka tarvitset",
+    "pl": "Ten [krótka nazwa produktu], którego potrzebujesz",
+    "ru": "Тот [краткое название продукта], который вам нужен",
+}
+
+
+def specs_title_format(context: dict) -> str:
+    lang2 = context.get("language", "fr")[:2].lower()
+    example = _SPECS_TITLE_FORMAT.get(lang2)
+    if not example:
+        example = f"{_SPECS_TITLE_FORMAT['en']} — traduit dans la langue cible"
+    return (
+        f"Titre court et simple qui nomme le produit, dans l'esprit de : {example} "
+        "(inspire-toi, la formule peut changer ; accord correct avec le produit)"
+    )
+
+
+SPEC_TITLES_RULE = """TITRES DES SPÉCIFICATIONS (items[].title) — RÈGLE STRICTE :
+- EXACTEMENT 2 MOTS dans la langue cible, qui veulent dire quelque chose ensemble. Jamais 1 mot, jamais 3.
+- Les 2 mots présentent un AVANTAGE PRÉCIS de CE produit : le client comprend ce qu'il y gagne rien qu'en lisant le titre.
+- Majuscule au début des 2 mots, orthographe et accords parfaits.
+- Sois précis : dis exactement QUEL avantage. Pas de titre qui irait à n'importe quel produit (Confort Supérieur, Entretien Facile, Bonne Qualité, Design Élégant, Résultat Visible).
+- Les 4 titres parlent de 4 avantages différents, et chaque titre correspond exactement à la description écrite en dessous.
+- Exemples de forme, à ne jamais recopier : pour un parapluie « Séchage Rapide », « Toile Solide » ; pour une poêle « Cuisson Douce », « Manche Froid »."""
 
 
 _FINAL_CHECK = """AVANT DE RÉPONDRE, RELIS CHAQUE TEXTE ET VÉRIFIE :

@@ -52,6 +52,7 @@ import shutil
 import uuid
 from pathlib import Path
 
+from app.prompts.global_texts import product_tagline, recommendation_banner
 from app.services.theme.theme_parser import ThemeStructure
 from app.services.theme.text_surgery import apply_replacements
 from app.utils.json_handler import write_theme_json
@@ -1481,21 +1482,6 @@ def _apply_product_page(ed: Path, pf: dict, pp: dict, hp: dict, language: str = 
              pp.get("ugc_heading") or _ugc_h.get(_lang) or ai_ui.get("ugc_heading") or _ugc_h["en"])
 
     # K — main-product: product tagline, delivery promo, buy button (hardcoded multilingual)
-    _tagline = {
-        "fr": "Qualité Supérieure. Livraison Gratuite",
-        "en": "Superior Quality. Free Shipping",
-        "de": "Überlegene Qualität. Kostenloser Versand",
-        "da": "Overlegen kvalitet. Gratis forsendelse",
-        "sv": "Överlägsen kvalitet. Gratis frakt",
-        "no": "Overlegen kvalitet. Gratis frakt",
-        "fi": "Ylivoimainen laatu. Ilmainen toimitus",
-        "es": "Calidad Superior. Envío Gratuito",
-        "pt": "Qualidade Superior. Frete Grátis",
-        "it": "Qualità Superiore. Spedizione Gratuita",
-        "nl": "Superieure Kwaliteit. Gratis Verzending",
-        "pl": "Wyższa Jakość. Darmowa Dostawa",
-        "ru": "Превосходное Качество. Бесплатная Доставка",
-    }
     _promo = {
         "fr": "🚚 Livraison Gratuite Seulement Aujourd'hui",
         "en": "🚚 Free Shipping Today Only",
@@ -1520,7 +1506,7 @@ def _apply_product_page(ed: Path, pf: dict, pp: dict, hp: dict, language: str = 
     }
     for i, (_, blk) in enumerate(_blocks_by_type(msec, "text")):
         if i == 0:
-            _rep(reps, _settings(blk), "text", _inline(pp.get("tagline", "")) or _tagline.get(_lang) or ai_ui.get("product_tagline") or _tagline["en"])
+            _rep(reps, _settings(blk), "text", _inline(pp.get("tagline", "")) or product_tagline(language, ai_ui) or product_tagline("en"))
         elif i == 1:
             _rep(reps, _settings(blk), "text", _promo.get(_lang) or ai_ui.get("delivery_promo") or _promo["en"])
     for _, blk in _blocks_by_type(msec, "buy_buttons"):
@@ -1724,23 +1710,8 @@ def _apply_header(ed: Path, pf: dict, gt: dict, language: str = "fr", ai_ui: dic
             if btype in ("announcement-timer", "announcement-fade", "announcement"):
                 _rep(reps, _settings(blk), "text", _inline(_timer_text))
             elif btype == "announcement-marquee":
-                _marquee_texts = {
-                    "fr": "PLUS DE 9860 PERSONNES NOUS RECOMMANDENT",
-                    "en": "MORE THAN 9860 PEOPLE RECOMMEND US",
-                    "de": "MEHR ALS 9860 PERSONEN EMPFEHLEN UNS",
-                    "da": "MERE END 9860 MENNESKER ANBEFALER OS",
-                    "sv": "MER ÄN 9860 MÄNNISKOR REKOMMENDERAR OSS",
-                    "no": "MER ENN 9860 PERSONER ANBEFALER OSS",
-                    "fi": "YLI 9860 IHMISTÄ SUOSITTELEE MEITÄ",
-                    "es": "MÁS DE 9860 PERSONAS NOS RECOMIENDAN",
-                    "pt": "MAIS DE 9860 PESSOAS NOS RECOMENDAM",
-                    "it": "PIÙ DI 9860 PERSONE CI RACCOMANDANO",
-                    "nl": "MEER DAN 9860 MENSEN BEVELEN ONS AAN",
-                    "pl": "PONAD 9860 OSÓB NAS POLECA",
-                    "ru": "БОЛЕЕ 9860 ЧЕЛОВЕК РЕКОМЕНДУЮТ НАС",
-                }
                 _rep(reps, _settings(blk), "text",
-                     _inline(header.get("announcement_marquee") or _marquee_texts.get(_lang2) or ai_ui.get("header_marquee") or _marquee_texts["en"]))
+                     _inline(header.get("announcement_marquee") or recommendation_banner(language, ai_ui)))
 
     return apply_replacements(ed / rel, data, reps) > 0
 

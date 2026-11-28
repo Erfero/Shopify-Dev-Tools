@@ -30,7 +30,7 @@ from app.database import theme_history_add, theme_history_list, theme_history_ge
 from app.models.theme_schemas import UploadResponse, GenerationStep
 from app.services.theme.theme_parser import extract_theme, cleanup_session, load_editable_files, ThemeStructure, EDITABLE_JSON_FILES
 from app.services.theme.text_mapper import extract_text_slots
-from app.services.theme.ai_generator import generate_all_texts, generate_single_section
+from app.services.theme.ai_generator import generate_all_texts, generate_single_section, spec_titles
 from app.services.theme.mock_generator import generate_mock_texts
 from app.services.theme.theme_modifier import apply_generated_texts, _is_story_structure, _rebuild_to_story_structure
 from app.services.theme.theme_translator import apply_translations, find_theme_translations, localize_delay
@@ -865,6 +865,7 @@ async def regenerate_section(
     marketing_angles = meta.get("marketing_angles") or session.get("marketing_angles")
     market_brief = meta.get("market_brief") or session.get("market_brief")
     how_to = session.get("needs_how_to")
+    home_spec_titles = spec_titles((session.get("generated_texts") or {}).get("homepage") or {})
 
     # Re-use existing product images if still on disk
     images_dir = settings.temp_path / session_id / "_product_images"
@@ -892,6 +893,7 @@ async def regenerate_section(
             marketing_angles=marketing_angles,
             market_brief=market_brief,
             how_to=how_to,
+            home_spec_titles=home_spec_titles,
         ):
             if step_id == "profile":
                 session["needs_how_to"] = data["needs_how_to"]

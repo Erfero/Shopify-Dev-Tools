@@ -1,4 +1,7 @@
-from app.prompts.copy_style import build_product_context, explains_usage, final_check, style_guide, image_note, language_rules
+from app.prompts.copy_style import (
+    SPEC_TITLES_RULE, build_product_context, explains_usage, final_check, image_note, language_rules,
+    specs_title_format, style_guide,
+)
 
 
 def build_homepage_prompt(context: dict) -> tuple[str, str]:
@@ -70,15 +73,17 @@ FORMAT :
     ]
   }},
   "specs": {{
-    "title": "Titre simple avec le nom court du produit (ex : Le coussin qu'il vous faut)",
+    "title": "{specs_title_format(context)}",
     "items": [
-      {{"title": "Caractéristique 1, 2 ou 3 mots", "description": "À quoi elle sert, 1 phrase avec <strong>mots importants</strong>"}},
-      {{"title": "Caractéristique 2", "description": "1 phrase"}},
-      {{"title": "Caractéristique 3", "description": "1 phrase"}},
-      {{"title": "Caractéristique 4", "description": "1 phrase"}}
+      {{"title": "Avantage 1 en EXACTEMENT 2 mots", "description": "Cet avantage expliqué en 1 phrase, avec <strong>mots importants</strong>"}},
+      {{"title": "Avantage 2 en EXACTEMENT 2 mots", "description": "1 phrase avec <strong>mots importants</strong>"}},
+      {{"title": "Avantage 3 en EXACTEMENT 2 mots", "description": "1 phrase avec <strong>mots importants</strong>"}},
+      {{"title": "Avantage 4 en EXACTEMENT 2 mots", "description": "1 phrase avec <strong>mots importants</strong>"}}
     ]
   }}
 }}
+
+{SPEC_TITLES_RULE}
 
 CONTRAINTES :
 - Exactement 3 benefits, 7 advantages, 5 comparison.items, 4 specs.items

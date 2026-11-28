@@ -316,6 +316,56 @@ def get_static_ui_translations(lang: str, delivery_delay: str = "") -> dict:
 _HARDCODED_LANGS = {"fr", "en", "de", "da", "sv", "no", "fi", "es", "pt", "it", "nl", "pl", "ru"}
 
 
+# Scrolling banner at the top of the store
+_RECOMMENDATION_BANNER = {
+    "fr": "PLUS DE 9860 PERSONNES NOUS RECOMMANDENT",
+    "en": "MORE THAN 9860 PEOPLE RECOMMEND US",
+    "de": "MEHR ALS 9860 PERSONEN EMPFEHLEN UNS",
+    "da": "MERE END 9860 MENNESKER ANBEFALER OS",
+    "sv": "MER ÄN 9860 MÄNNISKOR REKOMMENDERAR OSS",
+    "no": "MER ENN 9860 PERSONER ANBEFALER OSS",
+    "fi": "YLI 9860 IHMISTÄ SUOSITTELEE MEITÄ",
+    "es": "MÁS DE 9860 PERSONAS NOS RECOMIENDAN",
+    "pt": "MAIS DE 9860 PESSOAS NOS RECOMENDAM",
+    "it": "PIÙ DI 9860 PERSONE CI RACCOMANDANO",
+    "nl": "MEER DAN 9860 MENSEN BEVELEN ONS AAN",
+    "pl": "PONAD 9860 OSÓB NAS POLECA",
+    "ru": "БОЛЕЕ 9860 ЧЕЛОВЕК РЕКОМЕНДУЮТ НАС",
+}
+
+
+def recommendation_banner(lang: str, ui: dict | None = None) -> str:
+    """Text of the scrolling banner: fixed for the main languages, translated by the AI for the others."""
+    return (
+        _RECOMMENDATION_BANNER.get(lang[:2].lower())
+        or (ui or {}).get("header_marquee")
+        or _RECOMMENDATION_BANNER["en"]
+    )
+
+
+# Sentence under the product name
+_PRODUCT_TAGLINE = {
+    "fr": "Qualité Supérieure. Livraison Gratuite",
+    "en": "Superior Quality. Free Shipping",
+    "de": "Überlegene Qualität. Kostenloser Versand",
+    "da": "Overlegen kvalitet. Gratis forsendelse",
+    "sv": "Överlägsen kvalitet. Gratis frakt",
+    "no": "Overlegen kvalitet. Gratis frakt",
+    "fi": "Ylivoimainen laatu. Ilmainen toimitus",
+    "es": "Calidad Superior. Envío Gratuito",
+    "pt": "Qualidade Superior. Frete Grátis",
+    "it": "Qualità Superiore. Spedizione Gratuita",
+    "nl": "Superieure Kwaliteit. Gratis Verzending",
+    "pl": "Wyższa Jakość. Darmowa Dostawa",
+    "ru": "Превосходное Качество. Бесплатная Доставка",
+}
+
+
+def product_tagline(lang: str, ui: dict | None = None) -> str:
+    """Sentence under the product name, "" when the AI has not translated it yet (other languages)."""
+    return _PRODUCT_TAGLINE.get(lang[:2].lower()) or (ui or {}).get("product_tagline") or ""
+
+
 def build_global_texts_prompt(context: dict) -> tuple[str, str]:
     """Prompt textes globaux — schéma identique à mock_generator.py / theme_modifier.py.
 
@@ -329,7 +379,7 @@ def build_global_texts_prompt(context: dict) -> tuple[str, str]:
       settings: {}  (géré par traductions fixes côté serveur)
 
     POLITIQUE LANGUE :
-      FR → timer vide, trust_badges=[], newsletter vide (le theme Story gere nativement)
+      FR → header vide, trust_badges=[], newsletter vide (le theme Story gere nativement)
       13 langues hardcodées → ui vide (theme_modifier applique ses propres dicts)
       Toutes autres langues → header + footer + ui traduits dans la langue cible
     """
@@ -372,18 +422,18 @@ Dans brand_text et trust_badges.description (champs HTML), mets en <strong>...</
 
     is_hardcoded = lang2 in _HARDCODED_LANGS
 
-    marquee = '"announcement_marquee": "[Bandeau défilant EN MAJUSCULES, 3 à 8 mots : le bénéfice principal du produit, dans la langue cible]"'
+    # announcement_marquee is filled by the server (recommendation_banner)
     # Pour le français, timer, badges et newsletter restent vides (le thème Story les gère nativement)
     if is_fr:
-        header_instruction = f'"header": {{"announcement_timer": "", {marquee}}},'
+        header_instruction = '"header": {"announcement_timer": "", "announcement_marquee": ""},'
         footer_badges_instruction = '"trust_badges": [],'
         newsletter_instruction = '"newsletter_heading": "", "newsletter_text": "",'
         link_list_instruction = '"link_list_headings": []'
-        lang_constraint = "- Pour le français : laisse VIDES announcement_timer, trust_badges, newsletter_heading, newsletter_text, link_list_headings. Génère uniquement announcement_marquee et brand_text."
+        lang_constraint = "- Pour le français : laisse VIDES announcement_timer, announcement_marquee, trust_badges, newsletter_heading, newsletter_text, link_list_headings. Génère uniquement brand_text."
     else:
         delay = context.get("delivery_delay") or "3-5 business days"
         return_days = context.get("return_policy_days") or "30"
-        header_instruction = f'"header": {{"announcement_timer": "[ALL-CAPS short promotional offer — translate to target language]", {marquee}}},'
+        header_instruction = '"header": {"announcement_timer": "[ALL-CAPS short promotional offer — translate to target language]", "announcement_marquee": ""},'
         footer_badges_instruction = f'''"trust_badges": [
       {{"heading": "[Fast Delivery — translate]", "description": "[Tracked shipping in <strong>{delay}</strong> — translate]"}},
       {{"heading": "[Secure Payment — translate]", "description": "[Your payment is <strong>protected</strong> — translate]"}},

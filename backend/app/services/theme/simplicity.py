@@ -16,6 +16,9 @@ logger = logging.getLogger(__name__)
 _MAX_WORDS = 16
 _MAX_REWRITES = 40
 
+# Beginning of the problems that deserve a second rewrite
+_MUST_FIX = ("explique comment", "titre de spécification")
+
 # Languages written without spaces between words: counting words makes no sense.
 _NO_SPACES = {"zh", "ja", "th", "lo", "km", "my"}
 
@@ -123,15 +126,42 @@ def check_text(text: str, lang: str, allowed_numbers: set[str], usage_allowed: b
     return problems
 
 
-def find_issues(data: dict, context: dict) -> list[tuple[tuple, str, list[str]]]:
+def _is_spec_title(path: tuple) -> bool:
+    """True for specs.items[n].title and product_specs.items[n].title."""
+    return len(path) == 4 and path[0] in ("specs", "product_specs") and path[1] == "items" and path[3] == "title"
+
+
+def _normalize(text: str) -> str:
+    return re.sub(r"\W", "", _plain(text).lower())
+
+
+def _own_problems(path: tuple, text: str, context: dict, allowed: set[str]) -> list[str]:
+    """Problems of one text, whatever the other texts are."""
     lang = context.get("language", "fr")
+    problems = check_text(text, lang, allowed, explains_usage(context))
+    if _is_spec_title(path):
+        words = len(re.findall(r"[^\W_]+(?:['’\-][^\W_]+)*", _plain(text)))
+        if words != 2 and lang.lower()[:2] not in _NO_SPACES:
+            problems.append(
+                f"titre de spécification de {words} mot(s) : écris EXACTEMENT 2 mots qui vont ensemble et qui "
+                "présentent l'avantage précis décrit dans « description »"
+            )
+    return problems
+
+
+def find_issues(data: dict, context: dict) -> list[tuple[tuple, str, list[str]]]:
     allowed = known_numbers(context)
     seen: set[str] = set()
+    taken_titles = {_normalize(t) for t in context.get("home_spec_titles") or []}
     issues = []
     for path, text in _walk(data):
-        problems = check_text(text, lang, allowed, explains_usage(context))
-        normalized = re.sub(r"\W", "", _plain(text).lower())
-        if len(normalized) > 12 and normalized in seen:
+        problems = _own_problems(path, text, context, allowed)
+        normalized = _normalize(text)
+        if _is_spec_title(path):
+            # The homepage titles are only forbidden on the product page
+            if normalized in seen or (path[0] == "product_specs" and normalized in taken_titles):
+                problems.append("titre de spécification déjà utilisé : trouve un autre avantage, en 2 mots")
+        elif len(normalized) > 12 and normalized in seen:
             problems.append("texte déjà utilisé dans une autre section : trouve une autre idée")
         seen.add(normalized)
         if problems:
@@ -148,11 +178,9 @@ def _set(data, path: tuple, value: str) -> None:
 async def simplify(data: dict, context: dict) -> dict:
     """Rewrite the texts that fail the check. Returns data unchanged when all is simple."""
     data = await _rewrite_issues(data, context)
-    if not explains_usage(context):
-        # Second chance for usage explanations only: they must not reach the store
-        left = [i for i in find_issues(data, context) if any(p.startswith("explique comment") for p in i[2])]
-        if left:
-            data = await _rewrite_issues(data, context)
+    # Second chance for what must never reach the store
+    if any(p.startswith(_MUST_FIX) for issue in find_issues(data, context) for p in issue[2]):
+        data = await _rewrite_issues(data, context)
     return data
 
 
@@ -169,10 +197,16 @@ async def _rewrite_issues(data: dict, context: dict) -> dict:
         "Tu réécris des textes de boutique en ligne pour les rendre très simples.\n"
         f"Tu réponds UNIQUEMENT en JSON valide.\n\n{quality_rule}\n\n{style_guide(context)}"
     )
-    payload = [
-        {"id": i, "champ": ".".join(map(str, path)), "texte": text, "problemes": problems}
-        for i, (path, text, problems) in enumerate(issues)
-    ]
+    payload = []
+    for i, (path, text, problems) in enumerate(issues):
+        entry = {"id": i, "champ": ".".join(map(str, path)), "texte": text, "problemes": problems}
+        if _is_spec_title(path):
+            items = data[path[0]]["items"]
+            entry["description"] = items[path[2]].get("description", "")
+            entry["titres_deja_pris"] = [
+                item.get("title", "") for n, item in enumerate(items) if n != path[2]
+            ] + list(context.get("home_spec_titles") or [])
+        payload.append(entry)
     user = f"""{build_product_context(context)}
 
 {lang_note}
@@ -199,6 +233,6 @@ Réponds avec : {{"items": [{{"id": 0, "texte": "texte réécrit"}}]}}"""
         if not isinstance(new, str) or not new.strip():
             continue
         same_format = ("<p>" in text) == ("<p>" in new) and ("<li>" in text) == ("<li>" in new)
-        if same_format and len(check_text(new, lang, allowed, explains_usage(context))) < len(problems):
+        if same_format and len(_own_problems(path, new, context, allowed)) < len(problems):
             _set(simplified, path, new.strip())
     return simplified

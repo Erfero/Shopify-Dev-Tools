@@ -16,7 +16,7 @@ from app.prompts.product_page import build_product_page_prompt
 from app.prompts.reviews import build_reviews_prompt
 from app.prompts.faq import build_faq_prompt
 from app.prompts.story_page import build_story_page_prompt
-from app.prompts.global_texts import build_global_texts_prompt, get_static_ui_translations
+from app.prompts.global_texts import build_global_texts_prompt, get_static_ui_translations, product_tagline, recommendation_banner
 from app.services.theme.market_research import research_market
 from app.services.theme.product_profile import needs_how_to
 from app.services.theme.simplicity import simplify
@@ -265,9 +265,14 @@ async def _generate_step(step_id: str, prompt_builder, context: dict, image_path
     # Read by theme_modifier to choose the title of the second product accordion
     if step_id == "product_page":
         result["needs_how_to"] = context["needs_how_to"]
+        result["tagline"] = product_tagline(context["language"])
 
     # Inject static UI translations into global_texts (cart, delivery, settings)
     if step_id == "global_texts":
+        # Shown in the preview, where the seller can replace it with their real figure
+        header = result.get("header")
+        result["header"] = header if isinstance(header, dict) else {}
+        result["header"]["announcement_marquee"] = recommendation_banner(context["language"], result.get("ui"))
         static = get_static_ui_translations(
             context.get("language", "fr"),
             context.get("delivery_delay", ""),
@@ -279,6 +284,12 @@ async def _generate_step(step_id: str, prompt_builder, context: dict, image_path
                 if not result[section].get(key):
                     result[section][key] = val
     return result
+
+
+def spec_titles(homepage: dict) -> list[str]:
+    """Titles of the homepage specifications, so that the product page uses different ones."""
+    items = (homepage.get("specs") or {}).get("items") or []
+    return [i["title"] for i in items if isinstance(i, dict) and i.get("title")]
 
 
 async def generate_all_texts(
@@ -331,6 +342,8 @@ async def generate_all_texts(
         try:
             result = await _generate_step(step_id, prompt_builder, context, image_paths)
             all_results[step_id] = result
+            if step_id == "homepage":
+                context["home_spec_titles"] = spec_titles(result)
             yield (step_id, "done", result)
         except Exception as e:
             logger.error(f"Step {step_id} failed: {e}")
@@ -356,6 +369,7 @@ async def generate_single_section(
     marketing_angles: str | None = None,
     market_brief: dict | None = None,
     how_to: bool | None = None,
+    home_spec_titles: list[str] | None = None,
 ) -> AsyncGenerator[tuple[str, str, dict | None], None]:
     """Generate a single section's texts.
 
@@ -384,6 +398,7 @@ async def generate_single_section(
         "return_policy_days": return_policy_days,
         "marketing_angles": marketing_angles or "",
         "market_brief": market_brief or {},
+        "home_spec_titles": home_spec_titles or [],
     }
 
     yield (step_id, "generating", None)

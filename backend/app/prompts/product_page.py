@@ -1,4 +1,7 @@
-from app.prompts.copy_style import build_product_context, explains_usage, final_check, style_guide, image_note, language_rules
+from app.prompts.copy_style import (
+    SPEC_TITLES_RULE, build_product_context, explains_usage, final_check, image_note, language_rules,
+    specs_title_format, style_guide,
+)
 
 _INGREDIENTS_HEADING = {
     "fr": "Nos ingrédients",
@@ -101,6 +104,13 @@ def build_product_page_prompt(context: dict) -> tuple[str, str]:
         )
         ugc_example = "Regardez comme il est beau"
 
+    used_titles = ""
+    if context.get("home_spec_titles"):
+        used_titles = (
+            "\n- Titres déjà pris sur la page d'accueil, à ne pas reprendre : "
+            + ", ".join(context["home_spec_titles"])
+        )
+
     system = f"""Tu écris les pages produit de boutiques en ligne qui vendent. Tu es connu pour une chose : tout le monde comprend tes textes du premier coup, et ils donnent envie d'acheter.
 Tu réponds UNIQUEMENT en JSON valide, sans texte autour.
 
@@ -110,7 +120,7 @@ Tu réponds UNIQUEMENT en JSON valide, sans texte autour.
 
 FORMAT :
 - Les champs "text" richtext utilisent du HTML (<p>, <strong>, et <ul><li> quand c'est demandé).
-- Les titres, tagline, ugc_heading et short_titles sont du texte simple, sans HTML.
+- Les titres, ugc_heading et short_titles sont du texte simple, sans HTML.
 - Les textes des mini_reviews sont du texte simple (pas de HTML).
 - Chaque champ HTML contient au moins un <strong> sur les mots les plus importants.
 - Les textes sont courts : 2 paragraphes de 2 phrases maximum (les listes de how_it_works et adoption suivent leur propre consigne).
@@ -125,7 +135,6 @@ Public : {plural_label}
 Écris les textes de la page produit. Réponds en JSON avec ce schéma EXACT :
 
 {{
-  "tagline": "1 phrase de 10 mots maximum sous le nom du produit : ce qu'il fait et pourquoi c'est bien (texte simple)",
   "product_benefits": [
     {{"short_title": "Angle marketing principal, dit simplement (3 à 8 mots)", "description": "Ce que le client y gagne (1 phrase)"}},
     {{"short_title": "Le problème qui disparaît (3 à 8 mots)", "description": "1 phrase"}},
@@ -152,21 +161,23 @@ Public : {plural_label}
     {{"name": "First name N.", "text": "Different short review: 2 sentences."}}
   ],
   "product_specs": {{
-    "title": "Titre simple et naturel qui parle de CE produit",
+    "title": "{specs_title_format(context)}",
     "items": [
-      {{"title": "Caractéristique 1, 2 à 4 mots", "description": "À quoi elle sert, 1 phrase avec <strong>mots importants</strong>"}},
-      {{"title": "Caractéristique 2", "description": "1 phrase"}},
-      {{"title": "Caractéristique 3", "description": "1 phrase"}},
-      {{"title": "Caractéristique 4", "description": "1 phrase"}}
+      {{"title": "Avantage 1 en EXACTEMENT 2 mots", "description": "Cet avantage expliqué en 1 phrase, avec <strong>mots importants</strong>"}},
+      {{"title": "Avantage 2 en EXACTEMENT 2 mots", "description": "1 phrase avec <strong>mots importants</strong>"}},
+      {{"title": "Avantage 3 en EXACTEMENT 2 mots", "description": "1 phrase avec <strong>mots importants</strong>"}},
+      {{"title": "Avantage 4 en EXACTEMENT 2 mots", "description": "1 phrase avec <strong>mots importants</strong>"}}
     ]
   }}
 }}
+
+{SPEC_TITLES_RULE}{used_titles}
 
 CONTRAINTES :
 - Exactement 5 product_benefits, 3 mini_reviews, 4 product_specs.items
 - Les textes entre guillemets ci-dessus sont des consignes : remplace-les par de vrais textes, ne les recopie pas
 - {second_accordion_rule}
-- product_specs : des caractéristiques différentes de celles de product_benefits
+- product_specs : des avantages différents de ceux de product_benefits
 - Les mini_reviews.text sont en texte simple (AUCUN HTML)
 - {lang_note}
 

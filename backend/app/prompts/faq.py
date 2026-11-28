@@ -1,4 +1,4 @@
-from app.prompts.copy_style import FINAL_CHECK, STYLE_GUIDE, build_product_context
+from app.prompts.copy_style import build_product_context, explains_usage, final_check, style_guide
 
 
 def build_faq_prompt(context: dict) -> tuple[str, str]:
@@ -49,12 +49,19 @@ def build_faq_prompt(context: dict) -> tuple[str, str]:
     }
     faq_title = _faq_titles.get(lang2, "FAQ")
 
+    if explains_usage(context):
+        second = ("How do I use it / how does it work?", "The gestures in order, <strong>very simply</strong>.")
+        usage_rule = ""
+    else:
+        second = ("What is it made of, how big is it, or what makes it different?", "A real feature and <strong>the advantage it brings</strong>.")
+        usage_rule = "\n- Everyday product: NO question and NO answer about how it works or how to use it. Only advantages, features, quality, style, delivery and returns."
+
     system = f"""You write the FAQ of online stores. Your answers are so simple that anyone understands them at once, and they remove the last doubt before buying.
 
 CRITICAL LANGUAGE RULE — ABSOLUTE PRIORITY: {lang_instruction}
 Every single word in the output JSON must be in {_lang_name}. Questions, answers, title — ALL in {_lang_name}. This rule overrides everything else.
 
-{STYLE_GUIDE}
+{style_guide(context)}
 
 FORMAT RULES:
 - Answers use richtext HTML (<p>, <strong>)
@@ -77,7 +84,7 @@ Respond in JSON with this EXACT schema:
     "title": "{faq_title}",
     "items": [
       {{"question": "What does it do for me? (main benefit / marketing angle)", "answer": "<p>Simple answer with <strong>the main benefit</strong>.</p>"}},
-      {{"question": "How do I use it / how does it work?", "answer": "<p>The gestures in order, <strong>very simply</strong>.</p>"}},
+      {{"question": "{second[0]}", "answer": "<p>{second[1]}</p>"}},
       {{"question": "Is it made for me? (who it is for)", "answer": "<p>Simple answer with <strong>important words</strong>.</p>"}},
       {{"question": "A real doubt before buying this product", "answer": "<p>Honest answer that reassures, with <strong>important words</strong>.</p>"}},
       {{"question": "Delivery and returns", "answer": "<p>Delivery time and returns, only with <strong>the information above</strong>.</p>"}}
@@ -91,8 +98,8 @@ CONSTRAINTS:
 - ALL text MUST be in {_lang_name} — title, questions, answers
 - The title must be exactly: "{faq_title}"
 - Questions: plain text, NO HTML, 5 to 10 words each
-- Answers: HTML with <p> and <strong>
+- Answers: HTML with <p> and <strong>{usage_rule}
 
-{FINAL_CHECK}"""
+{final_check(context)}"""
 
     return system, user

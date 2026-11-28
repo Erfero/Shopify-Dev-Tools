@@ -1011,7 +1011,7 @@ export function GeneratedDataEditor({
                 <RichTextField label="Texte" value={pp.product_description?.text || ""} onChange={(v) => update(["product_page", "product_description", "text"], v)} />
               </Section>
 
-              <Section title="Comment ça marche" open={openPpSection === "how"} onToggle={() => toggleSection(openPpSection, setOpenPpSection, "how")}>
+              <Section title={pp.needs_how_to === false ? "Avantages" : "Comment ça marche"} open={openPpSection === "how"} onToggle={() => toggleSection(openPpSection, setOpenPpSection, "how")}>
                 <Field label="Titre" value={pp.how_it_works?.heading || ""} onChange={(v) => update(["product_page", "how_it_works", "heading"], v)} />
                 <RichTextField label="Texte" value={pp.how_it_works?.text || ""} onChange={(v) => update(["product_page", "how_it_works", "text"], v)} />
               </Section>

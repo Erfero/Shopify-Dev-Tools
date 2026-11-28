@@ -5,7 +5,7 @@ centre). Chaque prompt de page ne décrit plus que QUOI écrire (son schéma JSO
 """
 from app.languages import language_name
 
-STYLE_GUIDE = """RÈGLE N°1 — UN ENFANT DE 7 ANS DOIT TOUT COMPRENDRE
+_STYLE_GUIDE = """RÈGLE N°1 — UN ENFANT DE 7 ANS DOIT TOUT COMPRENDRE
 - Lis chaque phrase comme si tu parlais à un enfant de 7 ans. S'il doit demander « ça veut dire quoi ? », réécris-la.
 - Phrases courtes : 12 mots maximum. Une seule idée par phrase.
 - Uniquement des mots de tous les jours. Si un mot technique est obligatoire, explique-le tout de suite avec des mots simples.
@@ -23,13 +23,11 @@ En lisant la page, le client doit trouver facilement :
 1. ce que le produit fait ;
 2. le problème qu'il règle ;
 3. ce que ça change pour lui (avantages et bénéfices) ;
-4. comment il marche, étape par étape ;
-5. ses caractéristiques (matière, taille, contenu, utilisation) ;
-6. pourquoi le choisir plutôt qu'un autre.
+{usage_points}
 Pour chaque caractéristique, dis toujours à quoi elle sert : « caractéristique, donc avantage ».
 
 RÈGLE N°4 — DONNER ENVIE SANS MENTIR
-- Donne envie avec du concret : une scène vécue, un geste facile, un petit problème qui disparaît.
+- Donne envie avec du concret : {concrete}.
 - N'invente JAMAIS un chiffre, un pourcentage, une durée, un prix, une étude, un médecin, un label, une certification, une récompense ou un nombre de clients. Un chiffre n'est permis que s'il est écrit dans les informations du vendeur ou visible sur les photos.
 - Ne promets jamais de guérir ou de soigner une maladie.
 - Si une information manque, ne l'invente pas : parle de l'usage et de ce que le client ressent.
@@ -40,18 +38,58 @@ RÈGLE N°5 — PAS DE PHRASES TOUTES FAITES
 - Mots et formules interdits, et leurs équivalents dans toutes les langues : révélez, sublimez, libérez, transformez votre quotidien, rayonnez, boostez, optimisez, rituel, expérience unique, solution innovante, révolutionnaire, technologie avancée, formule avancée, haute performance, synergie, allié, incontournable, inégalé, d'exception, premium, ultime, optimal, qualité supérieure, conçu pour, grâce à sa formule unique, n'attendez plus.
 
 EXEMPLES POUR MONTRER LE TON (ne jamais les recopier, ce ne sont pas tes produits) :
-- Mauvais : « Optez pour une technologie d'éclairage adaptative. » → Bon : « La lampe s'allume toute seule quand vous passez. »
+{examples}"""
+
+_WITH_USAGE = {
+    "usage_points": """4. comment il marche, étape par étape ;
+5. ses caractéristiques (matière, taille, contenu, utilisation) ;
+6. pourquoi le choisir plutôt qu'un autre.""",
+    "concrete": "une scène vécue, un geste facile, un petit problème qui disparaît",
+    "examples": """- Mauvais : « Optez pour une technologie d'éclairage adaptative. » → Bon : « La lampe s'allume toute seule quand vous passez. »
 - Mauvais : « Un confort inégalé au service de votre posture. » → Bon : « Le coussin tient votre dos. Vous restez bien assis, même longtemps. »
 - Mauvais : « Sublimez vos préparations culinaires. » → Bon : « Vous appuyez, et les légumes sont coupés. »
-- Mauvais : « Un design ergonomique et nomade. » → Bon : « Elle est petite. Elle rentre dans votre sac. »"""
+- Mauvais : « Un design ergonomique et nomade. » → Bon : « Elle est petite. Elle rentre dans votre sac. »""",
+}
+
+_WITHOUT_USAGE = {
+    "usage_points": """4. ses caractéristiques (matière, taille, style, couleur, contenu) ;
+5. pourquoi le choisir plutôt qu'un autre.
+
+PRODUIT DE TOUS LES JOURS — RÈGLE ABSOLUE : tout le monde sait s'en servir.
+- N'explique JAMAIS comment il marche, comment l'utiliser, le porter, l'ouvrir, le mettre ou le ranger. Aucune étape, aucun mode d'emploi, aucune question « comment ça marche ? » ou « comment l'utiliser ? ».
+- Toute la place va aux AVANTAGES et aux BÉNÉFICES : ce qu'il apporte, le style, le confort, la solidité, la place, la matière, les moments où il fait plaisir, ce que le client ressent.""",
+    "concrete": "une scène vécue, un détail qui plaît, un petit souci qui disparaît",
+    "examples": """- Mauvais : « Une maille d'exception pour sublimer votre hiver. » → Bon : « L'écharpe tient chaud et ne gratte pas. »
+- Mauvais : « Un classique intemporel au design épuré. » → Bon : « La montre va avec toutes vos tenues. »
+- Mauvais : « Un confort optimal pour vos journées actives. » → Bon : « Vous marchez toute la journée et vos pieds sont bien. »
+- Mauvais : « Offrez une nouvelle dimension à votre intérieur. » → Bon : « Le tapis rend le salon plus chaleureux. »""",
+}
 
 
-FINAL_CHECK = """AVANT DE RÉPONDRE, RELIS CHAQUE TEXTE ET VÉRIFIE :
+def explains_usage(context: dict) -> bool:
+    """False for everyday products (bag, clothes, jewellery...): their use is never explained."""
+    return context.get("needs_how_to") is not False
+
+
+def style_guide(context: dict) -> str:
+    return _STYLE_GUIDE.format(**(_WITH_USAGE if explains_usage(context) else _WITHOUT_USAGE))
+
+
+_FINAL_CHECK = """AVANT DE RÉPONDRE, RELIS CHAQUE TEXTE ET VÉRIFIE :
 - un enfant de 7 ans comprend sans explication ;
 - aucune phrase ne dépasse 12 mots ;
-- le texte parle de CE produit et porte un angle marketing, un avantage, son fonctionnement ou une caractéristique ;
+- le texte parle de CE produit et porte {subject} ;
 - aucun chiffre ni label inventé, aucun mot interdit, aucune phrase répétée ailleurs.
 Si un texte échoue, réécris-le. Puis réponds uniquement avec le JSON valide."""
+
+
+def final_check(context: dict) -> str:
+    if explains_usage(context):
+        return _FINAL_CHECK.format(subject="un angle marketing, un avantage, son fonctionnement ou une caractéristique")
+    return _FINAL_CHECK.format(
+        subject="un angle marketing, un avantage ou une caractéristique ;\n"
+                "- AUCUN texte n'explique comment marche le produit ni comment s'en servir"
+    )
 
 
 _LANGUAGE_RULES: dict[str, tuple[str, str]] = {
@@ -125,7 +163,7 @@ def build_product_context(context: dict) -> str:
             f"Le problème du client : {brief['problem']}" if brief.get("problem") else "",
             _lines("Angles qui font acheter ce produit", found_angles),
             _lines("Avantages recherchés par les clients", brief.get("benefits")),
-            _lines("Comment il marche", brief.get("how_it_works")),
+            _lines("Comment il marche", brief.get("how_it_works")) if explains_usage(context) else "",
             _lines("Mots que les clients utilisent", brief.get("customer_words")),
             _lines("Questions avant d'acheter", questions),
         ]

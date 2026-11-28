@@ -1,6 +1,6 @@
 from datetime import date
 
-from app.prompts.copy_style import FINAL_CHECK, STYLE_GUIDE, build_product_context, image_note, language_rules
+from app.prompts.copy_style import build_product_context, explains_usage, final_check, style_guide, image_note, language_rules
 
 
 def build_story_page_prompt(context: dict) -> tuple[str, str]:
@@ -14,6 +14,10 @@ def build_story_page_prompt(context: dict) -> tuple[str, str]:
     timeline_years = [current_year - 4 + i for i in range(5)]
 
     quality_rule, lang_note = language_rules(context.get("language", "fr"))
+    product_step = (
+        "ce qu'il fait et comment il marche" if explains_usage(context)
+        else "ce qu'il apporte, sa matière ou son style"
+    )
 
     system = f"""Tu écris la page « Notre histoire » de boutiques en ligne. Le lecteur doit comprendre pourquoi ce produit existe et ce qu'il apporte.
 Les textes des événements sont en texte simple (pas de HTML).
@@ -21,7 +25,7 @@ Tu réponds UNIQUEMENT en JSON valide, sans texte autour.
 
 {quality_rule}
 
-{STYLE_GUIDE}"""
+{style_guide(context)}"""
 
     user = f"""{build_product_context(context)}
 
@@ -39,7 +43,7 @@ Réponds en JSON avec ce schéma EXACT :
   "timeline_events": [
     {{"year": "{timeline_years[0]}", "heading": "Le problème de départ (titre court)", "text": "2 phrases courtes : ce qui embêtait les gens tous les jours."}},
     {{"year": "{timeline_years[1]}", "heading": "L'idée (titre court)", "text": "2 phrases courtes : ce que nous voulions changer, avec l'angle principal."}},
-    {{"year": "{timeline_years[2]}", "heading": "Le produit (titre court)", "text": "2 phrases courtes : ce qu'il fait et comment il marche."}},
+    {{"year": "{timeline_years[2]}", "heading": "Le produit (titre court)", "text": "2 phrases courtes : {product_step}."}},
     {{"year": "{timeline_years[3]}", "heading": "Ce que ça change (titre court)", "text": "2 phrases courtes : l'avantage dans la vie du client."}},
     {{"year": "{timeline_years[4]}", "heading": "Aujourd'hui (titre court)", "text": "2 phrases courtes : ce que le client peut attendre de nous, simplement."}}
   ]
@@ -53,6 +57,6 @@ CONTRAINTES :
 - Chaque "text" : 2 phrases courtes maximum
 - {lang_note}
 
-{FINAL_CHECK}"""
+{final_check(context)}"""
 
     return system, user

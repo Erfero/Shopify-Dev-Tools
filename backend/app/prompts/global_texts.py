@@ -1,4 +1,4 @@
-from app.prompts.copy_style import FINAL_CHECK, STYLE_GUIDE, build_product_context, image_note
+from app.prompts.copy_style import build_product_context, final_check, style_guide, image_note
 
 
 _STATIC_UI: dict[str, dict] = {
@@ -341,7 +341,7 @@ Tu réponds UNIQUEMENT en JSON valide, sans texte autour.
 
 RÈGLE QUALITÉ LINGUISTIQUE ABSOLUE : Tous les textes générés doivent être rédigés avec une orthographe et une grammaire parfaites dans la langue demandée. Zéro faute d'orthographe, de grammaire ou d'accent. Cette règle est prioritaire sur toutes les autres.
 
-{STYLE_GUIDE}
+{style_guide(context)}
 
 Dans brand_text et trust_badges.description (champs HTML), mets en <strong>...</strong> les mots les plus importants."""
 
@@ -472,6 +472,6 @@ CONTRAINTES :
 - Les champs cart, delivery, settings doivent rester VIDES (objets vides {{}}) — ils sont gérés par des traductions fixes côté serveur
 - Adapte le vocabulaire au produit : {products}
 
-{FINAL_CHECK}"""
+{final_check(context)}"""
 
     return system, user

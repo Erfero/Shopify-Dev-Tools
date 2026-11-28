@@ -1,4 +1,4 @@
-from app.prompts.copy_style import FINAL_CHECK, STYLE_GUIDE, build_product_context, image_note, language_rules
+from app.prompts.copy_style import build_product_context, explains_usage, final_check, style_guide, image_note, language_rules
 
 _INGREDIENTS_HEADING = {
     "fr": "Nos ingrédients",
@@ -80,12 +80,33 @@ def build_product_page_prompt(context: dict) -> tuple[str, str]:
     )
     quality_rule, lang_note = language_rules(lang)
 
+    if explains_usage(context):
+        third_benefit = "Facile à utiliser : le geste (3 à 8 mots)"
+        second_accordion = (
+            "Comment ça marche (texte simple, dans la langue cible)",
+            "<p>Le principe en 1 phrase simple.</p><ul><li>Le <strong>premier geste</strong></li>"
+            "<li>Le deuxième geste</li><li>Le résultat pour le client</li></ul>",
+        )
+        second_accordion_rule = "how_it_works : 3 ou 4 étapes dans l'ordre, une action par étape"
+        ugc_example = "Regardez comme c'est facile"
+    else:
+        third_benefit = "Un avantage pratique de plus (3 à 8 mots)"
+        second_accordion = (
+            "« Ses avantages » dans la langue cible (texte simple)",
+            "<ul><li><strong>Avantage</strong> : ce que ça change pour le client</li>...</ul>",
+        )
+        second_accordion_rule = (
+            "how_it_works : ce champ présente ici LES AVANTAGES (4 ou 5 lignes, un avantage ou bénéfice "
+            "par ligne). Aucune étape, aucun geste, aucune explication d'utilisation"
+        )
+        ugc_example = "Regardez comme il est beau"
+
     system = f"""Tu écris les pages produit de boutiques en ligne qui vendent. Tu es connu pour une chose : tout le monde comprend tes textes du premier coup, et ils donnent envie d'acheter.
 Tu réponds UNIQUEMENT en JSON valide, sans texte autour.
 
 {quality_rule}
 
-{STYLE_GUIDE}
+{style_guide(context)}
 
 FORMAT :
 - Les champs "text" richtext utilisent du HTML (<p>, <strong>, et <ul><li> quand c'est demandé).
@@ -108,7 +129,7 @@ Public : {plural_label}
   "product_benefits": [
     {{"short_title": "Angle marketing principal, dit simplement (3 à 8 mots)", "description": "Ce que le client y gagne (1 phrase)"}},
     {{"short_title": "Le problème qui disparaît (3 à 8 mots)", "description": "1 phrase"}},
-    {{"short_title": "Facile à utiliser : le geste (3 à 8 mots)", "description": "1 phrase"}},
+    {{"short_title": "{third_benefit}", "description": "1 phrase"}},
     {{"short_title": "Une caractéristique et son avantage (3 à 8 mots)", "description": "1 phrase"}},
     {{"short_title": "Ce qui change dans la journée du client (3 à 8 mots)", "description": "1 phrase"}}
   ],
@@ -117,14 +138,14 @@ Public : {plural_label}
     "text": "<p>Ce qu'est le produit et <strong>ce qu'il fait</strong>.</p><p>Pour qui, quand, et <strong>ce que ça change</strong>.</p>"
   }},
   "how_it_works": {{
-    "heading": "Comment ça marche (texte simple, dans la langue cible)",
-    "text": "<p>Le principe en 1 phrase simple.</p><ul><li>Le <strong>premier geste</strong></li><li>Le deuxième geste</li><li>Le résultat pour le client</li></ul>"
+    "heading": "{second_accordion[0]}",
+    "text": "{second_accordion[1]}"
   }},
   "adoption": {{
     "heading": "Produit à base d'ingrédients (savon, crème, huile, sérum, shampoing, tisane...) → EXACTEMENT '{ingredients_heading}'. Sinon → {features_rule}",
     "text": "Produit à base d'ingrédients → '<ul><li><strong>Ingrédient</strong> : à quoi il sert</li>...</ul>'. Sinon → '<ul><li><strong>Caractéristique</strong> : à quoi elle sert</li>...</ul>'. 3 à 5 lignes, uniquement des choses écrites par le vendeur ou visibles sur les photos."
   }},
-  "ugc_heading": "Titre court au-dessus des vidéos du produit en action (ex : Regardez comme c'est facile)",
+  "ugc_heading": "Titre court au-dessus des vidéos du produit en action (ex : {ugc_example})",
   "mini_reviews": [
     {{"name": "First name N. (consistent with {gender} audience)", "text": "Short review: 2 simple sentences, no HTML."}},
     {{"name": "First name N.", "text": "Different short review: 2 sentences."}},
@@ -144,11 +165,11 @@ Public : {plural_label}
 CONTRAINTES :
 - Exactement 5 product_benefits, 3 mini_reviews, 4 product_specs.items
 - Les textes entre guillemets ci-dessus sont des consignes : remplace-les par de vrais textes, ne les recopie pas
-- how_it_works : 3 ou 4 étapes dans l'ordre, une action par étape
+- {second_accordion_rule}
 - product_specs : des caractéristiques différentes de celles de product_benefits
 - Les mini_reviews.text sont en texte simple (AUCUN HTML)
 - {lang_note}
 
-{FINAL_CHECK}"""
+{final_check(context)}"""
 
     return system, user

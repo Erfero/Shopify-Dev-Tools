@@ -9,7 +9,7 @@ Cette étape est un bonus : si elle échoue, la génération continue sans elle.
 import logging
 
 from app.config import settings
-from app.prompts.copy_style import language_rules
+from app.prompts.copy_style import explains_usage, language_rules
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +29,17 @@ def _build_prompt(context: dict) -> str:
     description = (context.get("product_description") or "").strip()
     angles = (context.get("marketing_angles") or "").strip()
     _, lang_note = language_rules(context.get("language", "fr"))
+    if explains_usage(context):
+        third_search = "comment ce type de produit marche et les questions que les clients posent avant d'acheter."
+        usage_field = """
+  "how_it_works": ["étape simple, dans l'ordre"],"""
+        usage_count = " 3 ou 4 how_it_works,"
+    else:
+        third_search = (
+            "les avantages et bénéfices que les clients aiment dans ce type de produit, et les questions qu'ils "
+            "posent avant d'acheter (jamais comment il marche ou comment s'en servir : tout le monde le sait)."
+        )
+        usage_field = usage_count = ""
     return f"""PRODUIT : {', '.join(context['product_names'])}
 PUBLIC : {context.get('target_gender', 'femme')}
 {f"DESCRIPTION : {description}" if description else ""}
@@ -37,7 +48,7 @@ PUBLIC : {context.get('target_gender', 'femme')}
 Fais jusqu'à 3 recherches :
 1. des boutiques en ligne qui vendent ce produit ou un produit très proche : quels arguments mettent-elles en avant ?
 2. les problèmes des clients et les raisons qui les font acheter ce type de produit ;
-3. comment ce type de produit marche et les questions que les clients posent avant d'acheter.
+3. {third_search}
 
 Retiens les idées, jamais les phrases. Ignore les chiffres, études, labels et promesses de santé des autres boutiques.
 
@@ -46,12 +57,11 @@ Réponds avec ce JSON :
   "summary": "Ce que fait le produit, en une phrase",
   "problem": "Le problème que le client vit, en une phrase",
   "angles": [{{"name": "nom court de l'angle", "idea": "pourquoi cet angle donne envie d'acheter, 1 phrase"}}],
-  "benefits": ["avantage concret pour le client"],
-  "how_it_works": ["étape simple, dans l'ordre"],
+  "benefits": ["avantage concret pour le client"],{usage_field}
   "customer_words": ["mot ou expression que les clients utilisent"],
   "questions": [{{"question": "question avant achat", "answer": "réponse simple"}}]
 }}
-Entre 4 et 6 angles, 5 à 8 benefits, 3 ou 4 how_it_works, 5 à 8 customer_words, 4 à 6 questions.
+Entre 4 et 6 angles, 5 à 8 benefits,{usage_count} 5 à 8 customer_words, 4 à 6 questions.
 {lang_note}"""
 
 

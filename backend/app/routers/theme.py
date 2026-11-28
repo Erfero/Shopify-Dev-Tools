@@ -82,6 +82,7 @@ def _save_session_meta(session_id: str, session: dict) -> None:
         "return_policy_days": session.get("return_policy_days", "30"),
         "marketing_angles": session.get("marketing_angles"),
         "market_brief": session.get("market_brief"),
+        "needs_how_to": session.get("needs_how_to"),
         "translations": session.get("translations"),
         "delivery_delay_local": session.get("delivery_delay_local"),
         "generated_texts": session.get("generated_texts"),
@@ -107,6 +108,7 @@ def _save_session_meta(session_id: str, session: dict) -> None:
         "return_policy_days": meta["return_policy_days"],
         "marketing_angles": meta["marketing_angles"],
         "market_brief": meta["market_brief"],
+        "needs_how_to": meta["needs_how_to"],
         "translations": meta["translations"],
         "delivery_delay_local": meta["delivery_delay_local"],
     }
@@ -210,6 +212,7 @@ async def _restore_session(session_id: str) -> dict | None:
             "return_policy_days": meta.get("return_policy_days", "30"),
             "marketing_angles": meta.get("marketing_angles"),
             "market_brief": meta.get("market_brief"),
+            "needs_how_to": meta.get("needs_how_to"),
             "translations": meta.get("translations"),
             "delivery_delay_local": meta.get("delivery_delay_local"),
             "zip_path": meta.get("zip_path"),
@@ -248,6 +251,7 @@ async def _restore_session(session_id: str) -> dict | None:
         "return_policy_days": meta.get("return_policy_days", "30"),
         "marketing_angles": meta.get("marketing_angles"),
         "market_brief": meta.get("market_brief"),
+        "needs_how_to": meta.get("needs_how_to"),
         "translations": meta.get("translations"),
         "delivery_delay_local": meta.get("delivery_delay_local"),
         "zip_path": meta.get("zip_path"),
@@ -474,6 +478,10 @@ async def generate_theme(
             return_policy_days=return_policy_days,
             marketing_angles=marketing_angles,
         ):
+            if step_id == "profile":
+                session["needs_how_to"] = data["needs_how_to"]
+                continue
+
             step_data = None
             if step_id == "research":
                 if status == "done":
@@ -856,6 +864,7 @@ async def regenerate_section(
     return_policy_days = meta.get("return_policy_days") or session.get("return_policy_days", "30")
     marketing_angles = meta.get("marketing_angles") or session.get("marketing_angles")
     market_brief = meta.get("market_brief") or session.get("market_brief")
+    how_to = session.get("needs_how_to")
 
     # Re-use existing product images if still on disk
     images_dir = settings.temp_path / session_id / "_product_images"
@@ -882,7 +891,11 @@ async def regenerate_section(
             return_policy_days=return_policy_days,
             marketing_angles=marketing_angles,
             market_brief=market_brief,
+            how_to=how_to,
         ):
+            if step_id == "profile":
+                session["needs_how_to"] = data["needs_how_to"]
+                continue
             step_obj = GenerationStep(
                 step=step_id,
                 status=status,

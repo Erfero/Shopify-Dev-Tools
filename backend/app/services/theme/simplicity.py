@@ -8,7 +8,7 @@ import json
 import logging
 import re
 
-from app.prompts.copy_style import STYLE_GUIDE, build_product_context, language_rules
+from app.prompts.copy_style import build_product_context, explains_usage, language_rules, style_guide
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +36,26 @@ _EMPTY_WORDS = {
         "unleash", "elevate", "unlock", "revolution", "cutting-edge", "state-of-the-art", "innovative",
         "premium", "ultimate", "unparalleled", "seamless", "optimal", "ritual", "game-chang", "transform your",
     ],
+}
+
+# Sentences announcing an explanation, unwanted for products everybody knows how to use
+_USAGE_PHRASES = {
+    "fr": ["comment ça marche", "comment ca marche", "comment il marche", "comment elle marche", "comment ça fonctionne",
+           "comment fonctionne", "comment l'utiliser", "comment utiliser", "comment s'en servir", "comment le porter",
+           "comment la porter", "comment je l'utilise", "mode d'emploi", "étape 1", "première étape", "fonctionnement"],
+    "en": ["how it works", "how does it work", "how do i use", "how do you use", "how to use", "how to wear",
+           "how do i wear", "step 1", "first step", "instructions for use", "easy to use"],
+    "de": ["wie funktioniert", "wie es funktioniert", "wie benutze", "wie verwende", "so funktioniert", "schritt 1", "gebrauchsanweisung"],
+    "es": ["cómo funciona", "cómo se usa", "cómo usar", "cómo lo uso", "cómo se utiliza", "modo de uso", "paso 1"],
+    "pt": ["como funciona", "como usar", "como se usa", "como utilizar", "modo de uso", "passo 1"],
+    "it": ["come funziona", "come si usa", "come usare", "come si utilizza", "istruzioni per l'uso", "passo 1"],
+    "nl": ["hoe werkt", "hoe het werkt", "hoe gebruik", "gebruiksaanwijzing", "stap 1"],
+    "da": ["hvordan virker", "hvordan fungerer", "hvordan bruger", "sådan virker", "brugsanvisning"],
+    "sv": ["hur fungerar", "så fungerar", "hur använder", "bruksanvisning", "steg 1"],
+    "no": ["hvordan fungerer", "slik fungerer", "hvordan bruker", "bruksanvisning", "steg 1"],
+    "fi": ["miten se toimii", "kuinka se toimii", "miten käytän", "käyttöohje"],
+    "pl": ["jak to działa", "jak działa", "jak używać", "jak korzystać", "instrukcja", "krok 1"],
+    "ru": ["как это работает", "как работает", "как использовать", "как пользоваться", "инструкция", "шаг 1"],
 }
 
 _NUMBER = re.compile(r"\d+(?:[.,]\d+)?\s?%?")
@@ -77,7 +97,7 @@ def known_numbers(context: dict) -> set[str]:
     return _numbers(" ".join(str(s) for s in sources if s))
 
 
-def check_text(text: str, lang: str, allowed_numbers: set[str]) -> list[str]:
+def check_text(text: str, lang: str, allowed_numbers: set[str], usage_allowed: bool = True) -> list[str]:
     """Return the list of problems found in one text (empty list = simple enough)."""
     lang2 = lang.lower()[:2]
     problems = []
@@ -89,6 +109,11 @@ def check_text(text: str, lang: str, allowed_numbers: set[str]) -> list[str]:
     found = [w for w in _EMPTY_WORDS.get(lang2, []) if w in lowered]
     if found:
         problems.append("mots interdits : " + ", ".join(found))
+    if not usage_allowed and any(p in lowered for p in _USAGE_PHRASES.get(lang2, [])):
+        problems.append(
+            "explique comment marche ou comment utiliser un produit que tout le monde connaît : "
+            "remplace par un avantage ou un bénéfice (pour une question : une question sur un avantage ou une caractéristique)"
+        )
     invented = [
         n for n in _numbers(_plain(text)) - allowed_numbers
         if n.endswith("%") or float(n) > 3
@@ -104,7 +129,7 @@ def find_issues(data: dict, context: dict) -> list[tuple[tuple, str, list[str]]]
     seen: set[str] = set()
     issues = []
     for path, text in _walk(data):
-        problems = check_text(text, lang, allowed)
+        problems = check_text(text, lang, allowed, explains_usage(context))
         normalized = re.sub(r"\W", "", _plain(text).lower())
         if len(normalized) > 12 and normalized in seen:
             problems.append("texte déjà utilisé dans une autre section : trouve une autre idée")
@@ -122,6 +147,16 @@ def _set(data, path: tuple, value: str) -> None:
 
 async def simplify(data: dict, context: dict) -> dict:
     """Rewrite the texts that fail the check. Returns data unchanged when all is simple."""
+    data = await _rewrite_issues(data, context)
+    if not explains_usage(context):
+        # Second chance for usage explanations only: they must not reach the store
+        left = [i for i in find_issues(data, context) if any(p.startswith("explique comment") for p in i[2])]
+        if left:
+            data = await _rewrite_issues(data, context)
+    return data
+
+
+async def _rewrite_issues(data: dict, context: dict) -> dict:
     from app.services.theme.ai_generator import call_openrouter  # late import to avoid cycles
 
     issues = find_issues(data, context)[:_MAX_REWRITES]
@@ -132,7 +167,7 @@ async def simplify(data: dict, context: dict) -> dict:
     quality_rule, lang_note = language_rules(lang)
     system = (
         "Tu réécris des textes de boutique en ligne pour les rendre très simples.\n"
-        f"Tu réponds UNIQUEMENT en JSON valide.\n\n{quality_rule}\n\n{STYLE_GUIDE}"
+        f"Tu réponds UNIQUEMENT en JSON valide.\n\n{quality_rule}\n\n{style_guide(context)}"
     )
     payload = [
         {"id": i, "champ": ".".join(map(str, path)), "texte": text, "problemes": problems}
@@ -164,6 +199,6 @@ Réponds avec : {{"items": [{{"id": 0, "texte": "texte réécrit"}}]}}"""
         if not isinstance(new, str) or not new.strip():
             continue
         same_format = ("<p>" in text) == ("<p>" in new) and ("<li>" in text) == ("<li>" in new)
-        if same_format and len(check_text(new, lang, allowed)) < len(problems):
+        if same_format and len(check_text(new, lang, allowed, explains_usage(context))) < len(problems):
             _set(simplified, path, new.strip())
     return simplified

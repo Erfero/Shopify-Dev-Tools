@@ -1,4 +1,4 @@
-from app.prompts.copy_style import FINAL_CHECK, STYLE_GUIDE, build_product_context, image_note, language_rules
+from app.prompts.copy_style import build_product_context, explains_usage, final_check, style_guide, image_note, language_rules
 
 
 def build_homepage_prompt(context: dict) -> tuple[str, str]:
@@ -7,12 +7,21 @@ def build_homepage_prompt(context: dict) -> tuple[str, str]:
     quality_rule, lang_note = language_rules(context.get("language", "fr"))
     store = context["store_name"]
 
+    if explains_usage(context):
+        third = ("Comment ça marche, en quelques mots", "Les gestes dans l'ordre, <strong>très simplement</strong>.")
+        sixth = "Facile à utiliser, ou troisième angle marketing"
+        feature = "Facilité d'utilisation, 2 à 5 mots"
+    else:
+        third = ("Un bénéfice que le client ressent tous les jours", "2 phrases concrètes avec <strong>le bénéfice</strong>.")
+        sixth = "Troisième angle marketing"
+        feature = "Avantage pratique, 2 à 5 mots"
+
     system = f"""Tu écris les textes de boutiques en ligne qui vendent. Tu es connu pour une chose : tout le monde comprend tes textes du premier coup, et ils donnent envie d'acheter.
 Tu réponds UNIQUEMENT en JSON valide, sans texte autour.
 
 {quality_rule}
 
-{STYLE_GUIDE}
+{style_guide(context)}
 
 FORMAT :
 - Les champs "text" richtext utilisent du HTML (<p>, <strong>).
@@ -43,10 +52,10 @@ FORMAT :
   "advantages": [
     {{"title": "Angle marketing principal : la grande raison d'acheter", "text": "<p>2 phrases : la promesse dans la vie du client, avec <strong>l'avantage</strong>.</p>"}},
     {{"title": "Le problème du client et la solution", "text": "<p>Phrase 1 : le problème, comme le client le vit. Phrase 2 : <strong>comment le produit le règle</strong>.</p>"}},
-    {{"title": "Comment ça marche, en quelques mots", "text": "<p>Les gestes dans l'ordre, <strong>très simplement</strong>.</p>"}},
+    {{"title": "{third[0]}", "text": "<p>{third[1]}</p>"}},
     {{"title": "Avant / après : ce qui change dans la journée", "text": "<p>Phrase 1 : sans le produit. Phrase 2 : <strong>avec le produit</strong>.</p>"}},
     {{"title": "Deuxième angle marketing", "text": "<p>2 phrases concrètes avec <strong>l'avantage</strong>.</p>"}},
-    {{"title": "Facile à utiliser, ou troisième angle marketing", "text": "<p>2 phrases concrètes avec <strong>l'avantage</strong>.</p>"}},
+    {{"title": "{sixth}", "text": "<p>2 phrases concrètes avec <strong>l'avantage</strong>.</p>"}},
     {{"title": "Ce que ce produit a de différent", "text": "<p>Une caractéristique vraie, puis <strong>à quoi elle sert</strong>.</p>"}}
   ],
   "comparison": {{
@@ -55,7 +64,7 @@ FORMAT :
     "items": [
       {{"feature": "Avantage propre au produit, 2 à 5 mots", "tooltip": "Explication en 1 phrase avec <strong>mots importants</strong>"}},
       {{"feature": "Autre avantage, 2 à 5 mots", "tooltip": "1 phrase"}},
-      {{"feature": "Facilité d'utilisation, 2 à 5 mots", "tooltip": "1 phrase"}},
+      {{"feature": "{feature}", "tooltip": "1 phrase"}},
       {{"feature": "Caractéristique utile, 2 à 5 mots", "tooltip": "1 phrase"}},
       {{"feature": "Ce qui change pour le client, 2 à 5 mots", "tooltip": "1 phrase"}}
     ]
@@ -78,6 +87,6 @@ CONTRAINTES :
 - comparison.items[].feature : 2 à 5 mots, propre à CE produit
 - {lang_note}
 
-{FINAL_CHECK}"""
+{final_check(context)}"""
 
     return system, user

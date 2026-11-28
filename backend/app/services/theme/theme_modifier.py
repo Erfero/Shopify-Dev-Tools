@@ -1153,14 +1153,25 @@ _ACCORDION_HEADINGS = {
 }
 
 
+# Second accordion of products whose use does not need to be explained (bag, clothes, jewellery...)
+_BENEFITS_HEADING = {
+    "fr": "Ses avantages", "en": "Benefits", "de": "Die Vorteile", "es": "Ventajas", "pt": "Vantagens",
+    "it": "I vantaggi", "nl": "Voordelen", "da": "Fordele", "sv": "Fördelar", "no": "Fordeler",
+    "fi": "Edut", "pl": "Zalety", "ru": "Преимущества",
+}
+
+
 def _accordion_headings(pp: dict, language: str, ai_ui: dict) -> tuple[str, str, str]:
-    """Titles of the three product accordions: description, how it works, ingredients/features."""
+    """Titles of the three product accordions: description, how it works (or benefits), ingredients/features."""
     lang2 = language[:2].lower()
     if lang2 in _ACCORDION_HEADINGS:
         h1, h2 = _ACCORDION_HEADINGS[lang2]
     else:
         h1 = ai_ui.get("accordion_description") or _ACCORDION_HEADINGS["en"][0]
         h2 = ai_ui.get("accordion_how_it_works") or _ACCORDION_HEADINGS["en"][1]
+    if pp.get("needs_how_to") is False:
+        ai_heading = _inline(pp.get("how_it_works", {}).get("heading", ""))
+        h2 = _BENEFITS_HEADING.get(lang2) or ai_heading or _BENEFITS_HEADING["en"]
     return h1, h2, _third_accordion_heading(pp, lang2)
 
 

@@ -18,6 +18,7 @@ from app.prompts.faq import build_faq_prompt
 from app.prompts.story_page import build_story_page_prompt
 from app.prompts.global_texts import build_global_texts_prompt, get_static_ui_translations
 from app.services.theme.market_research import research_market
+from app.services.theme.product_profile import needs_how_to
 from app.services.theme.simplicity import simplify
 from app.services.theme.theme_translator import ensure_language
 
@@ -261,6 +262,10 @@ async def _generate_step(step_id: str, prompt_builder, context: dict, image_path
             result, context["language"], [context["store_name"], *context["product_names"]]
         )
 
+    # Read by theme_modifier to choose the title of the second product accordion
+    if step_id == "product_page":
+        result["needs_how_to"] = context["needs_how_to"]
+
     # Inject static UI translations into global_texts (cart, delivery, settings)
     if step_id == "global_texts":
         static = get_static_ui_translations(
@@ -315,6 +320,8 @@ async def generate_all_texts(
     all_results = {}
 
     yield ("research", "generating", None)
+    context["needs_how_to"] = await needs_how_to(context, image_paths)
+    yield ("profile", "done", {"needs_how_to": context["needs_how_to"]})
     context["market_brief"] = await research_market(context)
     yield ("research", "done", context["market_brief"])
 
@@ -348,6 +355,7 @@ async def generate_single_section(
     return_policy_days: str = "30",
     marketing_angles: str | None = None,
     market_brief: dict | None = None,
+    how_to: bool | None = None,
 ) -> AsyncGenerator[tuple[str, str, dict | None], None]:
     """Generate a single section's texts.
 
@@ -381,6 +389,10 @@ async def generate_single_section(
     yield (step_id, "generating", None)
 
     try:
+        if how_to is None:  # theme generated before this setting existed
+            how_to = await needs_how_to(context, image_paths)
+            yield ("profile", "done", {"needs_how_to": how_to})
+        context["needs_how_to"] = how_to
         yield (step_id, "done", await _generate_step(step_id, prompt_builder, context, image_paths))
     except Exception as e:
         logger.error(f"Section {step_id} regeneration failed: {e}")

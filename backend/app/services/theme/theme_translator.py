@@ -129,12 +129,13 @@ def check_language(text: str, lang: str) -> bool | None:
         return True
     if best_other >= 3 and own * 3 <= best_other:
         return False
-    # A short label made of another language's words ("Bottom left", "Fond onglet"); one-letter words
-    # ("a", "y", "e") belong to too many languages to count here, and font names ("Open Sans") are kept
+    # A short editor label with words of the languages themes are written in, and none of its own
+    # ("Padding top mobile", "Fond onglet"). One-letter words ("a", "y", "e") belong to too many languages
+    # to count here, and font names ("Open Sans") are kept.
     if lang2 in _WORD_SETS and own == 0 and not _FONT_NAME.search(words):
         words = [t for t in tokens if len(t) > 1]
-        foreign = max(sum(t in known for t in words) for code, known in _WORD_SETS.items() if code != lang2)
-        if foreign and foreign * 2 >= len(words):
+        foreign = max(sum(t in _WORD_SETS[code] for t in words) for code in _UI_WORDS if code != lang2)
+        if foreign and foreign * 3 >= len(words):
             return False
     return None
 
@@ -154,22 +155,30 @@ def _same_tokens(a: str, b: str) -> bool:
     return sorted(_TOKEN.findall(a)) == sorted(_TOKEN.findall(b)) and frame(a) == frame(b) and numbers(a) == numbers(b)
 
 
-async def _ask(batch: list[str], lang: str, keep: list[str], certain: set[str], limits: dict[str, int]) -> dict[str, str]:
+async def _ask(batch: list[str], lang: str, keep: list[str], flagged: set[str], limits: dict[str, int]) -> dict[str, str]:
+    """Ask the AI for every text of `batch` in `lang`. `flagged` texts are surely in another language.
+
+    Flags are only sent for texts asked again: on a first look, the AI given some flagged texts
+    tends to rewrite only those and to copy all the others.
+    """
     from app.services.theme.ai_generator import call_openrouter  # late import to avoid cycles
 
     name = f"{language_name(lang)} (ISO code '{lang}')"
+    flag_rule = (
+        f'\n- Items marked "wrong": true are surely in another language: rewrite each of them entirely in {name}.'
+        if any(t in flagged for t in batch) else ""
+    )
     system = f"""You make sure that every text of an online store is written in {name}. You answer ONLY with valid JSON.
 
 Rules:
-- Give back EVERY item, with its id, written in {name}: rewrite entirely in {name} each text that has words from another language (English, French or any other), and copy unchanged a text that is already in {name}.
-- Items marked "wrong": true are in another language: always rewrite them.
+- Give back EVERY item, with its id, written in {name}: rewrite entirely in {name} each text that has words from another language (English, French or any other), and copy unchanged a text that is already in {name}.{flag_rule}
 - Names of people, brands, products, fonts and payment methods stay as they are. Never translate: {", ".join(keep) or "-"}.
 - Simple everyday words, perfect spelling, polite tone. Same meaning, same length.
 - Keep HTML tags and their attributes, emojis, numbers, web addresses and variables ($time, [percent], {{{{ ... }}}}) exactly as they are.
 - Keep capital letters when the original is in capitals.
 - When an item has "max", its new text must not be longer than "max" characters (shorten it if needed)."""
     items = [
-        {"id": i, "text": t, **({"wrong": True} if t in certain else {}), **({"max": limits[t]} if t in limits else {})}
+        {"id": i, "text": t, **({"wrong": True} if t in flagged else {}), **({"max": limits[t]} if t in limits else {})}
         for i, t in enumerate(batch)
     ]
     user = f"""{json.dumps(items, ensure_ascii=False)}
@@ -206,8 +215,8 @@ def _batches(texts: list[str]) -> list[list[str]]:
 
 
 def _cache_key(text: str, lang: str) -> str:
-    # v3: groups of 40 and interface words; results kept by earlier versions are not trusted
-    return hashlib.sha256(f"v3\0{lang.lower()}\0{text}".encode("utf-8")).hexdigest()
+    # v4: first look without flags; results kept by earlier versions are not trusted
+    return hashlib.sha256(f"v4\0{lang.lower()}\0{text}".encode("utf-8")).hexdigest()
 
 
 async def _from_cache(texts: list[str], lang: str) -> dict[str, str]:
@@ -252,6 +261,7 @@ async def translate_wrong_texts(
     gate = asyncio.Semaphore(_PARALLEL_CALLS)
     splits = [_MAX_SPLITS]
     ask_limits = dict(limits)  # lowered for a text whose translation came back too long
+    flagged: set[str] = set()  # texts asked again because they are surely in another language
 
     async def run(batch: list[str], tries: int = _MAX_ROUNDS) -> tuple[dict[str, str], list[str]]:
         """(answers, texts that could not be checked)."""
@@ -261,7 +271,7 @@ async def translate_wrong_texts(
         async with gate:
             for attempt in range(1, tries + 1):
                 try:
-                    return await _ask(batch, lang, keep, certain, ask_limits), []
+                    return await _ask(batch, lang, keep, flagged, ask_limits), []
                 except Exception as e:  # network, rate limit, invalid answer
                     error = e
                     logger.warning("Language check failed for %d texts: %s", len(batch), e)
@@ -302,6 +312,7 @@ async def translate_wrong_texts(
             t for t in pending
             if t not in translations and t not in unchecked and (t in certain or t in rejected or t not in answered)
         ]
+        flagged.update(t for t in pending if t in certain or t in rejected)
 
     left = pending + unchecked
     # Remember what was checked: translations, and texts the AI found already right

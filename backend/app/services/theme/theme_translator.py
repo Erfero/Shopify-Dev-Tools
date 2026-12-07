@@ -37,7 +37,7 @@ _MAX_SPLITS = 40  # halved groups per check, when the AI cannot answer for a who
 # Frequent words that are typical of one language. Words shared by neighbouring languages
 # are listed for each of them: a tie is "unknown" and goes to the AI.
 _WORDS = {
-    "fr": "le la les un une des du de et est vous votre vos nous notre nos avec pour sans dans sur pas plus ce cette ces qui que au aux en par son sa ses être avez sont chaque très tout",
+    "fr": "le la les un une des du de et est se vousvotre vos nous notre nos avec pour sans dans sur pas plus ce cette ces qui que au aux en par son sa ses être avez sont chaque très tout",
     "en": "the a an and is are you your our we with for without in on not more this that these which who of to by its be have has every very all it from they",
     "de": "der die das ein eine und ist sind sie ihr ihre ihren wir unser unsere mit für ohne in auf nicht mehr dieser diese dieses von zu den dem sein haben jede sehr alle es",
     "es": "el la los las un una unos y es son usted su sus tu nuestro nuestra con para sin en sobre no más este esta estos que de del al por ser cada muy todo se lo",
@@ -544,6 +544,7 @@ _LIQUID_OUTPUT = re.compile(r"\{\{.*?\}\}", re.DOTALL)
 # A tag, including tags whose name is written by Liquid: <{% if x %}a{% else %}div{% endif %} ...>
 _HTML_TAG = re.compile(r"</?(?:([a-zA-Z][\w-]*)|(?=\{[{%]))")
 _NOT_READ = ("script", "style", "svg", "code", "pre")
+_CSS_PIECE = re.compile(r"(?:min|max)-(?:width|height)\s*:|\b\d+(?:px|rem|vw|vh)\b")  # image sizes, not words
 _PLACEHOLDER = re.compile(r"""\splaceholder="([^"{}<>%]+)\"""")
 # Never visible text: attribute fragments such as class="... or data-x='...
 _ATTRIBUTE = re.compile(r"[\w-]+=[\"']|=\s*$")
@@ -563,7 +564,7 @@ def _liquid_texts(source: str) -> list[tuple[int, int]]:
         b = end - (len(text) - len(text.rstrip()))
         piece = source[a:b]
         if (inside_html and a < b and "\n" not in piece and not _ATTRIBUTE.search(_LIQUID_OUTPUT.sub("", piece))
-                and len(_LETTER.findall(plain_text(piece))) >= 3):
+                and not _CSS_PIECE.search(piece) and len(_LETTER.findall(plain_text(piece))) >= 3):
             spans.append((a, b))
 
     while i < len(source):

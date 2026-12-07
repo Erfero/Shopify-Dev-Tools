@@ -25,9 +25,9 @@ from app.utils.json_handler import COMMENT_PATTERN
 
 logger = logging.getLogger(__name__)
 
-_BATCH_SIZE = 80
-_BATCH_CHARS = 6000
-_PARALLEL_CALLS = 3
+_BATCH_SIZE = 40  # small groups: with long lists, the AI starts copying texts instead of translating them
+_BATCH_CHARS = 3000
+_PARALLEL_CALLS = 4
 _MAX_ROUNDS = 3
 _RETRY_SECONDS = 4
 _MAX_SPLITS = 40  # halved groups per check, when the AI cannot answer for a whole group
@@ -50,7 +50,34 @@ _WORDS = {
     "fi": "ja on ovat sinun sinä me meidän kanssa ilman ei enemmän tämä nämä joka että se ne olla jokainen hyvin kaikki voit kun myös",
     "pl": "i jest są twój twoja twoje my nasz nasza z dla bez w na nie więcej ten ta to te które który że od do przez być każdy bardzo wszystko się",
 }
-_WORD_SETS = {code: set(words.split()) for code, words in _WORDS.items()}
+# Words of the theme editor and of shop interfaces. Theme labels are short ("Bottom left", "Fond onglet"):
+# without these, their language is unknown and the AI tends to copy them unchanged.
+# Only words that are not also written the same way in another listed language.
+_UI_WORDS = {
+    "en": "show hide enable disable background text button size spacing padding margin width height border "
+          "radius corner heading subheading subtitle title icon icons layout desktop tablet column columns row rows "
+          "link links block blocks slide slides arrows dots speed autoplay loop settings alignment left right bottom "
+          "small medium bold italic uppercase overlay opacity shadow card cards cart product products price discount "
+          "quantity enter here add select selected custom default number scheme primary secondary header footer search "
+          "field goal progress free shipping spend get upsell offer special payment trust tutorial watch full when "
+          "empty will displayed amount percentage fixed highlight highlighted use words want underlined half screen "
+          "body color colors",
+    "fr": "afficher masquer activer désactiver couleur couleurs fond texte bouton taille espacement marge largeur "
+          "hauteur bordure rayon arrondi titre sous libellé libellés icône colonne colonnes ligne lignes lien liens "
+          "bloc diapositive flèches flèche vitesse contenu paramètres alignement gauche droite haut bas petit moyen "
+          "gras italique majuscules opacité ombre carte panier produit produits prix remise quantité choisir "
+          "personnalisé personnalisée défaut secondaire effet entête recherche objectif barre livraison gratuite "
+          "offre paiement confiance tutoriel thème marque onglet onglets étape numéro cercle croix séparateur "
+          "défilement avant après avec toutes optionnel optionnelle sélectionnée semaine semaines heures valeur "
+          "caractéristique apparence chiffres supérieur maximale séances période",
+    "es": "mostrar ocultar activar desactivar color colores fondo texto botón tamaño espaciado margen ancho alto "
+          "título subtítulo etiqueta icono fuente columna columnas fila enlace bloque diapositiva flechas velocidad "
+          "contenido ajustes configuración alineación izquierda derecha arriba abajo pequeño mediano negrita cursiva "
+          "mayúsculas sombra tarjeta carrito producto productos precio descuento cantidad seleccionar personalizado "
+          "predeterminado número encabezado búsqueda campo mensaje barra envío oferta pago confianza tema marca "
+          "pestaña pestañas paso imagen sección",
+}
+_WORD_SETS = {code: set(words.split()) | set(_UI_WORDS.get(code, "").split()) for code, words in _WORDS.items()}
 
 _SCRIPTS = {
     "cyrillic": ("Ѐ-ӿ", "ru uk bg be mk kk ky mn tg sr"),
@@ -70,6 +97,7 @@ _TOKEN = re.compile(
     r"<[^>]+>|\{\{.*?\}\}|\$\w+|\[\w+\](?!\()|https?://[^\s()<>\"']+|[\w.+-]+@[\w-]+(?:\.[\w-]+)+"
 )
 _LETTER = re.compile(r"[^\W\d_]")
+_FONT_NAME = re.compile(r"\b(?:Sans|Serif|Mono|Display|Neue|Grotesk|Garamond|Slab|Condensed)\b")
 
 
 def plain_text(text: str) -> str:
@@ -101,6 +129,13 @@ def check_language(text: str, lang: str) -> bool | None:
         return True
     if best_other >= 3 and own * 3 <= best_other:
         return False
+    # A short label made of another language's words ("Bottom left", "Fond onglet"); one-letter words
+    # ("a", "y", "e") belong to too many languages to count here, and font names ("Open Sans") are kept
+    if lang2 in _WORD_SETS and own == 0 and not _FONT_NAME.search(words):
+        words = [t for t in tokens if len(t) > 1]
+        foreign = max(sum(t in known for t in words) for code, known in _WORD_SETS.items() if code != lang2)
+        if foreign and foreign * 2 >= len(words):
+            return False
     return None
 
 
@@ -171,8 +206,8 @@ def _batches(texts: list[str]) -> list[list[str]]:
 
 
 def _cache_key(text: str, lang: str) -> str:
-    # v2: every text is now answered by the AI; results kept by the first version are not trusted
-    return hashlib.sha256(f"v2\0{lang.lower()}\0{text}".encode("utf-8")).hexdigest()
+    # v3: groups of 40 and interface words; results kept by earlier versions are not trusted
+    return hashlib.sha256(f"v3\0{lang.lower()}\0{text}".encode("utf-8")).hexdigest()
 
 
 async def _from_cache(texts: list[str], lang: str) -> dict[str, str]:
@@ -208,6 +243,8 @@ async def translate_wrong_texts(
         if plain_text(t).lower() not in names and check_language(t, lang) is not True
     ]
     known = await _from_cache(pending, lang)
+    # A text remembered as "already right" while it is clearly in another language is asked again
+    known = {t: v for t, v in known.items() if v != t or check_language(t, lang) is not False}
     translations: dict[str, str] = {t: v for t, v in known.items() if v != t}
     pending = [t for t in pending if t not in known]
     certain = {t for t in pending if check_language(t, lang) is False}

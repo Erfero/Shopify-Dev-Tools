@@ -30,6 +30,7 @@ _BATCH_CHARS = 6000
 _PARALLEL_CALLS = 3
 _MAX_ROUNDS = 3
 _RETRY_SECONDS = 4
+_MAX_SPLITS = 40  # halved groups per check, when the AI cannot answer for a whole group
 
 # ── Local language check ───────────────────────────────────────────────────────
 
@@ -63,8 +64,11 @@ _SCRIPTS = {
 }
 _SCRIPT_OF = {code: chars for chars, codes in _SCRIPTS.values() for code in codes.split()}
 
-# Kept exactly as they are by every translation: HTML tags, Liquid output, placeholders, email addresses
-_TOKEN = re.compile(r"<[^>]+>|\{\{.*?\}\}|\$\w+|\[\w+\]|[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+# Kept exactly as they are by every translation: HTML tags, Liquid output, placeholders ($time, [percent]),
+# web addresses and email addresses. The words of a link ("[here](https://…)") are translated, its address is not.
+_TOKEN = re.compile(
+    r"<[^>]+>|\{\{.*?\}\}|\$\w+|\[\w+\](?!\()|https?://[^\s()<>\"']+|[\w.+-]+@[\w-]+(?:\.[\w-]+)+"
+)
 _LETTER = re.compile(r"[^\W\d_]")
 
 
@@ -136,10 +140,17 @@ Rules:
     user = f"""{json.dumps(items, ensure_ascii=False)}
 
 Answer with: {{"items": [{{"id": 0, "text": "text in {language_name(lang)}"}}]}} — an empty list if everything is already in {name}."""
-    result = await call_openrouter(system, user)
+    result = await call_openrouter(system, user, temperature=0.2)
+    items = result.get("items") if isinstance(result, dict) else result
+    if not isinstance(items, list):
+        raise ValueError("answer without an item list")
     answers: dict[str, str] = {}
-    for item in result.get("items", []):
+    for item in items:
+        if not isinstance(item, dict):
+            continue
         index, text = item.get("id"), item.get("text")
+        if isinstance(index, str) and index.strip().isdigit():  # some models write the id as text
+            index = int(index)
         if isinstance(index, int) and 0 <= index < len(batch) and isinstance(text, str) and text.strip():
             answers[batch[index]] = text.strip()
     return answers
@@ -201,17 +212,31 @@ async def translate_wrong_texts(
     certain = {t for t in pending if check_language(t, lang) is False}
     asked = list(pending)
     gate = asyncio.Semaphore(_PARALLEL_CALLS)
+    splits = [_MAX_SPLITS]
 
-    async def run(batch: list[str]) -> dict[str, str] | None:
+    async def run(batch: list[str], tries: int = _MAX_ROUNDS) -> tuple[dict[str, str], list[str]]:
+        """(answers, texts that could not be checked)."""
+        from app.services.theme.ai_generator import OpenRouterError  # late import to avoid cycles
+
+        error: Exception | None = None
         async with gate:
-            for attempt in range(1, _MAX_ROUNDS + 1):
+            for attempt in range(1, tries + 1):
                 try:
-                    return await _ask(batch, lang, keep, certain, limits)
+                    return await _ask(batch, lang, keep, certain, limits), []
                 except Exception as e:  # network, rate limit, invalid answer
+                    error = e
                     logger.warning("Language check failed for %d texts: %s", len(batch), e)
-                    if attempt < _MAX_ROUNDS:
+                    if attempt < tries:
                         await asyncio.sleep(_RETRY_SECONDS * attempt)
-            return None
+        # The AI could not answer for this group (often one difficult text breaks its JSON):
+        # the two halves are asked separately, so that one text never blocks the others.
+        refused = isinstance(error, OpenRouterError) and error.status not in (400, 413, 422)
+        if len(batch) == 1 or refused or splits[0] <= 0:
+            return {}, batch
+        splits[0] -= 1
+        half = len(batch) // 2
+        (a, fa), (b, fb) = await asyncio.gather(run(batch[:half], 1), run(batch[half:], 1))
+        return {**a, **b}, fa + fb
 
     unchecked: list[str] = []
     for _ in range(_MAX_ROUNDS):
@@ -219,10 +244,8 @@ async def translate_wrong_texts(
             break
         batches = _batches(pending)
         rejected: set[str] = set()
-        for batch, answers in zip(batches, await asyncio.gather(*(run(b) for b in batches))):
-            if answers is None:
-                unchecked += batch
-                continue
+        for answers, failed in await asyncio.gather(*(run(b) for b in batches)):
+            unchecked += failed
             for old, new in answers.items():
                 too_long = old in limits and len(new) > limits[old]
                 if _same_tokens(old, new) and check_language(new, lang) is not False and not too_long:
@@ -326,6 +349,11 @@ _TEXT_KEY = re.compile(
     r"message|caption|announcement|marquee|newsletter|info|order_number|track|badge|footer)(?:_?\d+)?$"
 )
 _NOT_TEXT_KEY = re.compile(r"color|_url|liquid|css")
+# Text settings that hold a code or a technical value, never translated (a discount code must stay valid)
+_TECHNICAL_KEY = re.compile(
+    r"(?:^|_)(?:code|coupon|handle|id|class|font|date|time|email|phone|url|link|icon|anchor|color|css|liquid|"
+    r"html|svg|format|api|key|token|sku|currency|locale|lang|language)(?:_|s?$)"
+)
 _NOT_TEXT_VALUE = re.compile(r"^(?:#|https?:|shopify:|//|/|gid:|rgba?\()|\{%|<style|<script|^[a-z0-9][a-z0-9_-]*$")
 _SCHEMA = re.compile(r"\{%-?\s*schema\s*-?%\}(.*?)\{%-?\s*endschema\s*-?%\}", re.DOTALL)
 _TEXT_SETTING_TYPES = {"text", "textarea", "richtext", "inline_richtext"}
@@ -358,14 +386,19 @@ def _template_files(root: Path) -> list[Path]:
 
 
 def _schema_defaults(root: Path) -> dict[tuple[str, str | None], dict[str, str]]:
-    """{(section type, block type or None): {setting id: default text}} from the section schemas."""
+    """{(section type, block type or None): {setting id: default text}} from the section schemas.
+
+    Every text setting meant for visitors is listed, with "" when it has no default text: its name
+    alone does not always tell ("review_count": "20,921 reviews").
+    """
     defaults: dict[tuple[str, str | None], dict[str, str]] = {}
 
     def texts(settings) -> dict[str, str]:
         return {
-            s["id"]: s["default"] for s in settings or []
-            if s.get("type") in _TEXT_SETTING_TYPES and "id" in s
-            and _is_text("text", s.get("default")) and not s["default"].startswith("t:")
+            s["id"]: s["default"] if _is_text("text", s.get("default")) and not s["default"].startswith("t:") else ""
+            for s in settings or []
+            if s.get("type") in _TEXT_SETTING_TYPES and isinstance(s.get("id"), str)
+            and (_TEXT_KEY.search(s["id"].lower()) or not _TECHNICAL_KEY.search(s["id"].lower()))
         }
 
     for file in (root / "sections").glob("*.liquid"):
@@ -388,12 +421,13 @@ def _file_texts(data, defaults: dict) -> dict[tuple, str]:
         settings = node.get("settings")
         if not isinstance(settings, dict):
             return
+        schema = defaults.get(kind, {})
         for key, value in settings.items():
-            if _is_text(key, value):
+            if _is_text(key, value) or (key in schema and _is_text("text", value)):
                 found[path + ("settings", key)] = value
         # A text missing from the template is displayed with the default of the section code
-        for key, value in defaults.get(kind, {}).items():
-            if key not in settings:
+        for key, value in schema.items():
+            if value and key not in settings:
                 found[path + ("settings", key)] = value
 
     def sections_of(sections, path: tuple) -> None:

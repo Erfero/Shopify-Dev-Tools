@@ -34,6 +34,10 @@ _FIXED = {
         "<p>A question about your order? Write to us: the {store} team answers you quickly.</p>",
     ),
     "contact_form": ("Écrivez-nous", "Write to us"),
+    # social proof under the title, the same sentence as in Story: "Sarah, Andréa et 5 164 autres personnes…"
+    "buyers_name": ("Sarah, Andréa", "Sarah, Andrea"),
+    "buyers_count": ("et 5 164 autres personnes", "and 5,164 other people"),
+    "buyers_text": ("nous ont fait confiance", "trust us"),
 }
 _TRUST_BADGES = {
     "fr": [("Livraison suivie", "En {delay}"), ("Paiement sécurisé", "Vos données sont protégées"),
@@ -223,6 +227,10 @@ def _product(page: _Page, pp: dict, hp: dict, faq: dict, ai_ui: dict, store_name
     if main:
         for block in _blocks(main, "text")[:1]:
             page.set(block, "text", _plain(pp.get("tagline")) or product_tagline(language, ai_ui) or product_tagline("en"))
+        for block in _blocks(main, "buyers_chip")[:1]:
+            page.set(block, "name", _fixed("buyers_name", language))
+            page.set(block, "highlight_text", _fixed("buyers_count", language))
+            page.set(block, "body_text", _fixed("buyers_text", language))
         benefits = [b.get("short_title") for b in pp.get("product_benefits", [])[:4] if b.get("short_title")]
         for block in _blocks(main, "emoji_benefits")[:1]:
             if benefits:

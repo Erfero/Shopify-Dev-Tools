@@ -142,16 +142,23 @@ async def _post_openrouter(payload: dict) -> dict:
 
 
 def _parse_json(content: str) -> dict:
-    """Parse the model's answer, tolerating code fences and text around the JSON."""
+    """Parse the model's answer, tolerating code fences, text around the JSON, and a bare list
+    (returned as {"items": [...]})."""
     text = content.strip()
-    start, end = text.find("{"), text.rfind("}")
-    if 0 <= start < end:
-        text = text[start:end + 1]
+    if text.startswith("```"):
+        text = text.split("\n", 1)[-1].rsplit("```", 1)[0].strip()
     try:
-        return json.loads(text)
-    except json.JSONDecodeError as e:
-        logger.error(f"JSON parse error: {e}\nContent: {content[:300]}")
-        raise Exception(f"L'IA n'a pas retourne du JSON valide: {str(e)[:100]}")
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        start, end = text.find("{"), text.rfind("}")
+        if 0 <= start < end:
+            text = text[start:end + 1]
+        try:
+            data = json.loads(text)
+        except json.JSONDecodeError as e:
+            logger.error(f"JSON parse error: {e}\nContent: {content[:300]}")
+            raise Exception(f"L'IA n'a pas retourne du JSON valide: {str(e)[:100]}")
+    return {"items": data} if isinstance(data, list) else data
 
 
 async def call_openrouter(
@@ -160,10 +167,11 @@ async def call_openrouter(
     image_paths: list[Path] | None = None,
     tools: list[dict] | None = None,
     model: str | None = None,
+    temperature: float = 0.7,
 ) -> dict:
     """Call OpenRouter API and return parsed JSON response.
 
-    Uses the configured model unless `model` is given.
+    Uses the configured model unless `model` is given. A low `temperature` for exact work (translation).
 
     Automatically adapts to model capabilities:
     - Free models: merges system into user prompt, no response_format
@@ -187,7 +195,7 @@ async def call_openrouter(
         if model.startswith("anthropic/"):
             payload["reasoning"] = {"effort": "low"}
         else:
-            payload["temperature"] = 0.7
+            payload["temperature"] = temperature
         if tools:
             payload["tools"] = tools
         elif not is_free:

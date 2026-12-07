@@ -126,12 +126,12 @@ async def _ask(batch: list[str], lang: str, keep: list[str], certain: set[str], 
     system = f"""You make sure that every text of an online store is written in {name}. You answer ONLY with valid JSON.
 
 Rules:
-- Return only the items containing words from a language other than {name}, entirely rewritten in {name}. Words identical in both languages are fine.
-- Items marked "wrong": true are in another language: always return them.
+- Give back EVERY item, with its id, written in {name}: rewrite entirely in {name} each text that has words from another language (English, French or any other), and copy unchanged a text that is already in {name}.
+- Items marked "wrong": true are in another language: always rewrite them.
+- Names of people, brands, products, fonts and payment methods stay as they are. Never translate: {", ".join(keep) or "-"}.
 - Simple everyday words, perfect spelling, polite tone. Same meaning, same length.
-- Keep HTML tags and their attributes, emojis, numbers and variables ($time, [percent], {{{{ ... }}}}) exactly as they are.
+- Keep HTML tags and their attributes, emojis, numbers, web addresses and variables ($time, [percent], {{{{ ... }}}}) exactly as they are.
 - Keep capital letters when the original is in capitals.
-- Never translate brand and product names: {", ".join(keep) or "-"}.
 - When an item has "max", its new text must not be longer than "max" characters (shorten it if needed)."""
     items = [
         {"id": i, "text": t, **({"wrong": True} if t in certain else {}), **({"max": limits[t]} if t in limits else {})}
@@ -139,7 +139,7 @@ Rules:
     ]
     user = f"""{json.dumps(items, ensure_ascii=False)}
 
-Answer with: {{"items": [{{"id": 0, "text": "text in {language_name(lang)}"}}]}} — an empty list if everything is already in {name}."""
+Answer with: {{"items": [{{"id": 0, "text": "text in {language_name(lang)}"}}, ...]}} — one entry for every item, {len(batch)} in all."""
     result = await call_openrouter(system, user, temperature=0.2)
     items = result.get("items") if isinstance(result, dict) else result
     if not isinstance(items, list):
@@ -171,7 +171,8 @@ def _batches(texts: list[str]) -> list[list[str]]:
 
 
 def _cache_key(text: str, lang: str) -> str:
-    return hashlib.sha256(f"{lang.lower()}\0{text}".encode("utf-8")).hexdigest()
+    # v2: every text is now answered by the AI; results kept by the first version are not trusted
+    return hashlib.sha256(f"v2\0{lang.lower()}\0{text}".encode("utf-8")).hexdigest()
 
 
 async def _from_cache(texts: list[str], lang: str) -> dict[str, str]:
@@ -213,6 +214,7 @@ async def translate_wrong_texts(
     asked = list(pending)
     gate = asyncio.Semaphore(_PARALLEL_CALLS)
     splits = [_MAX_SPLITS]
+    ask_limits = dict(limits)  # lowered for a text whose translation came back too long
 
     async def run(batch: list[str], tries: int = _MAX_ROUNDS) -> tuple[dict[str, str], list[str]]:
         """(answers, texts that could not be checked)."""
@@ -222,7 +224,7 @@ async def translate_wrong_texts(
         async with gate:
             for attempt in range(1, tries + 1):
                 try:
-                    return await _ask(batch, lang, keep, certain, limits), []
+                    return await _ask(batch, lang, keep, certain, ask_limits), []
                 except Exception as e:  # network, rate limit, invalid answer
                     error = e
                     logger.warning("Language check failed for %d texts: %s", len(batch), e)
@@ -244,19 +246,24 @@ async def translate_wrong_texts(
             break
         batches = _batches(pending)
         rejected: set[str] = set()
+        answered: set[str] = set()
         for answers, failed in await asyncio.gather(*(run(b) for b in batches)):
             unchecked += failed
             for old, new in answers.items():
+                answered.add(old)
                 too_long = old in limits and len(new) > limits[old]
+                if too_long:  # asked again for a shorter text
+                    ask_limits[old] = max(5, ask_limits[old] - (len(new) - limits[old]) - 2)
                 if _same_tokens(old, new) and check_language(new, lang) is not False and not too_long:
                     if new != old:
                         translations[old] = new
                 else:
                     rejected.add(old)
-        # Ask again only for texts known to be wrong, or whose translation was unusable
+        # Ask again for texts known to be wrong, texts whose translation was unusable,
+        # and texts the AI left out of its answer
         pending = [
             t for t in pending
-            if t not in translations and t not in unchecked and (t in certain or t in rejected)
+            if t not in translations and t not in unchecked and (t in certain or t in rejected or t not in answered)
         ]
 
     left = pending + unchecked

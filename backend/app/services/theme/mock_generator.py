@@ -101,6 +101,7 @@ async def generate_mock_texts(
     delivery_delay: str = "3-5 jours ouvrés",
     return_policy_days: str = "30",
     marketing_angles: str | None = None,
+    theme_family: str = "story",
 ) -> AsyncGenerator[tuple[str, str, dict | None], None]:
     """Yield (step_id, status, data) tuples — same interface as generate_all_texts."""
     all_mock = _build_mock_data(

@@ -29,3 +29,6 @@ Thumbs.db
 .vscode/
 .idea/
 *.swp
+
+# Theme archives (licensed themes, never published)
+/*.zip

@@ -306,6 +306,7 @@ async def generate_all_texts(
     delivery_delay: str = "3-5 jours ouvrés",
     return_policy_days: str = "30",
     marketing_angles: str | None = None,
+    theme_family: str = "story",
 ) -> AsyncGenerator[tuple[str, str, dict | None], None]:
     """Research the market, then generate all theme texts step by step.
 
@@ -326,6 +327,7 @@ async def generate_all_texts(
         "delivery_delay": delivery_delay,
         "return_policy_days": return_policy_days,
         "marketing_angles": marketing_angles or "",
+        "theme_family": theme_family,
     }
 
     all_results = {}
@@ -338,6 +340,10 @@ async def generate_all_texts(
 
     for step_id, _step_label, prompt_builder in GENERATION_STEPS:
         yield (step_id, "generating", None)
+        if step_id == "reviews" and theme_family == "elite":
+            # Elite's review sections are left for the store's real reviews
+            yield (step_id, "done", None)
+            continue
 
         try:
             result = await _generate_step(step_id, prompt_builder, context, image_paths)
@@ -370,6 +376,7 @@ async def generate_single_section(
     market_brief: dict | None = None,
     how_to: bool | None = None,
     home_spec_titles: list[str] | None = None,
+    theme_family: str = "story",
 ) -> AsyncGenerator[tuple[str, str, dict | None], None]:
     """Generate a single section's texts.
 
@@ -397,11 +404,15 @@ async def generate_single_section(
         "delivery_delay": delivery_delay,
         "return_policy_days": return_policy_days,
         "marketing_angles": marketing_angles or "",
+        "theme_family": theme_family,
         "market_brief": market_brief or {},
         "home_spec_titles": home_spec_titles or [],
     }
 
     yield (step_id, "generating", None)
+    if step_id == "reviews" and theme_family == "elite":
+        yield (step_id, "done", None)  # Elite's review sections are left for the store's real reviews
+        return
 
     try:
         if how_to is None:  # theme generated before this setting existed

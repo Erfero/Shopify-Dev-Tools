@@ -11,6 +11,7 @@ directly in the Liquid code. All of these are handled the same way:
   4. write each translation back at the exact place it came from.
 """
 import asyncio
+import hashlib
 import json
 import logging
 import re
@@ -24,7 +25,8 @@ from app.utils.json_handler import COMMENT_PATTERN
 
 logger = logging.getLogger(__name__)
 
-_BATCH_SIZE = 50
+_BATCH_SIZE = 80
+_BATCH_CHARS = 6000
 _PARALLEL_CALLS = 3
 _MAX_ROUNDS = 3
 _RETRY_SECONDS = 4
@@ -61,7 +63,8 @@ _SCRIPTS = {
 }
 _SCRIPT_OF = {code: chars for chars, codes in _SCRIPTS.values() for code in codes.split()}
 
-_TOKEN = re.compile(r"<[^>]+>|\{\{.*?\}\}|\$\w+|\[\w+\]")
+# Kept exactly as they are by every translation: HTML tags, Liquid output, placeholders, email addresses
+_TOKEN = re.compile(r"<[^>]+>|\{\{.*?\}\}|\$\w+|\[\w+\]|[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 _LETTER = re.compile(r"[^\W\d_]")
 
 
@@ -100,11 +103,19 @@ def check_language(text: str, lang: str) -> bool | None:
 # ── Translation by the AI ──────────────────────────────────────────────────────
 
 def _same_tokens(a: str, b: str) -> bool:
-    """HTML tags, Liquid variables and placeholders must survive the translation."""
-    return sorted(_TOKEN.findall(a)) == sorted(_TOKEN.findall(b))
+    """HTML tags, Liquid variables and placeholders must survive the translation, around the text
+    as before: Shopify refuses a rich text that does not start with its paragraph tag."""
+    def frame(text: str) -> tuple[str | None, str | None]:
+        text = text.strip()
+        first = re.match(r"<(\w+)", text)
+        last = re.search(r"</(\w+)>$", text)
+        return (first.group(1) if first else None, last.group(1) if last else None)
+    def numbers(text: str) -> list[str]:  # delays, prices, quantities must not change
+        return sorted(re.findall(r"\d+", plain_text(text)))
+    return sorted(_TOKEN.findall(a)) == sorted(_TOKEN.findall(b)) and frame(a) == frame(b) and numbers(a) == numbers(b)
 
 
-async def _ask(batch: list[str], lang: str, keep: list[str], certain: set[str]) -> dict[str, str]:
+async def _ask(batch: list[str], lang: str, keep: list[str], certain: set[str], limits: dict[str, int]) -> dict[str, str]:
     from app.services.theme.ai_generator import call_openrouter  # late import to avoid cycles
 
     name = f"{language_name(lang)} (ISO code '{lang}')"
@@ -116,8 +127,12 @@ Rules:
 - Simple everyday words, perfect spelling, polite tone. Same meaning, same length.
 - Keep HTML tags and their attributes, emojis, numbers and variables ($time, [percent], {{{{ ... }}}}) exactly as they are.
 - Keep capital letters when the original is in capitals.
-- Never translate brand and product names: {", ".join(keep) or "-"}."""
-    items = [{"id": i, "text": t, **({"wrong": True} if t in certain else {})} for i, t in enumerate(batch)]
+- Never translate brand and product names: {", ".join(keep) or "-"}.
+- When an item has "max", its new text must not be longer than "max" characters (shorten it if needed)."""
+    items = [
+        {"id": i, "text": t, **({"wrong": True} if t in certain else {}), **({"max": limits[t]} if t in limits else {})}
+        for i, t in enumerate(batch)
+    ]
     user = f"""{json.dumps(items, ensure_ascii=False)}
 
 Answer with: {{"items": [{{"id": 0, "text": "text in {language_name(lang)}"}}]}} — an empty list if everything is already in {name}."""
@@ -130,22 +145,68 @@ Answer with: {{"items": [{{"id": 0, "text": "text in {language_name(lang)}"}}]}}
     return answers
 
 
-async def translate_wrong_texts(texts, lang: str, keep: list[str]) -> tuple[dict[str, str], list[str]]:
-    """Return ({text: translation}, texts still in another language)."""
+def _batches(texts: list[str]) -> list[list[str]]:
+    """Groups of texts for one AI call: many short labels, or a few long paragraphs."""
+    batches: list[list[str]] = []
+    current: list[str] = []
+    size = 0
+    for text in texts:
+        if current and (len(current) >= _BATCH_SIZE or size + len(text) > _BATCH_CHARS):
+            batches.append(current)
+            current, size = [], 0
+        current.append(text)
+        size += len(text)
+    return batches + [current] if current else batches
+
+
+def _cache_key(text: str, lang: str) -> str:
+    return hashlib.sha256(f"{lang.lower()}\0{text}".encode("utf-8")).hexdigest()
+
+
+async def _from_cache(texts: list[str], lang: str) -> dict[str, str]:
+    """{text: known result}; the result equals the text when it was already in the right language."""
+    from app.database import get_cached_translations
+    keys = {_cache_key(t, lang): t for t in texts}
+    try:
+        return {keys[k]: v for k, v in (await get_cached_translations(list(keys))).items()}
+    except Exception as e:
+        logger.warning("Translation cache unavailable: %s", e)
+        return {}
+
+
+async def _to_cache(results: dict[str, str], lang: str) -> None:
+    from app.database import save_cached_translations
+    try:
+        await save_cached_translations({_cache_key(t, lang): v for t, v in results.items()})
+    except Exception as e:
+        logger.warning("Translation cache not saved: %s", e)
+
+
+async def translate_wrong_texts(
+    texts, lang: str, keep: list[str], limits: dict[str, int] | None = None,
+) -> tuple[dict[str, str], list[str]]:
+    """Return ({text: translation}, texts still in another language).
+
+    `limits` gives a maximum length for some texts (Shopify limits section names to 25 characters).
+    """
+    limits = limits or {}
     names = {k.lower() for k in keep}
     pending = [
         t for t in dict.fromkeys(texts)
         if plain_text(t).lower() not in names and check_language(t, lang) is not True
     ]
+    known = await _from_cache(pending, lang)
+    translations: dict[str, str] = {t: v for t, v in known.items() if v != t}
+    pending = [t for t in pending if t not in known]
     certain = {t for t in pending if check_language(t, lang) is False}
-    translations: dict[str, str] = {}
+    asked = list(pending)
     gate = asyncio.Semaphore(_PARALLEL_CALLS)
 
     async def run(batch: list[str]) -> dict[str, str] | None:
         async with gate:
             for attempt in range(1, _MAX_ROUNDS + 1):
                 try:
-                    return await _ask(batch, lang, keep, certain)
+                    return await _ask(batch, lang, keep, certain, limits)
                 except Exception as e:  # network, rate limit, invalid answer
                     logger.warning("Language check failed for %d texts: %s", len(batch), e)
                     if attempt < _MAX_ROUNDS:
@@ -156,14 +217,15 @@ async def translate_wrong_texts(texts, lang: str, keep: list[str]) -> tuple[dict
     for _ in range(_MAX_ROUNDS):
         if not pending:
             break
-        batches = [pending[i:i + _BATCH_SIZE] for i in range(0, len(pending), _BATCH_SIZE)]
+        batches = _batches(pending)
         rejected: set[str] = set()
         for batch, answers in zip(batches, await asyncio.gather(*(run(b) for b in batches))):
             if answers is None:
                 unchecked += batch
                 continue
             for old, new in answers.items():
-                if _same_tokens(old, new) and check_language(new, lang) is not False:
+                too_long = old in limits and len(new) > limits[old]
+                if _same_tokens(old, new) and check_language(new, lang) is not False and not too_long:
                     if new != old:
                         translations[old] = new
                 else:
@@ -174,7 +236,13 @@ async def translate_wrong_texts(texts, lang: str, keep: list[str]) -> tuple[dict
             if t not in translations and t not in unchecked and (t in certain or t in rejected)
         ]
 
-    return translations, pending + unchecked
+    left = pending + unchecked
+    # Remember what was checked: translations, and texts the AI found already right
+    await _to_cache(
+        {t: translations.get(t, t) for t in asked if t in translations or (t not in left and t not in certain)},
+        lang,
+    )
+    return translations, left
 
 
 # ── Delivery delay ("3-5 jours ouvrés" is the default of the form) ─────────────
@@ -384,8 +452,12 @@ _LIQUID_BLOCK = re.compile(
 )
 _LIQUID_TAG = re.compile(r"\{%.*?%\}", re.DOTALL)
 _LIQUID_OUTPUT = re.compile(r"\{\{.*?\}\}", re.DOTALL)
-_HTML_TAG = re.compile(r"</?([a-zA-Z][\w-]*)")
+# A tag, including tags whose name is written by Liquid: <{% if x %}a{% else %}div{% endif %} ...>
+_HTML_TAG = re.compile(r"</?(?:([a-zA-Z][\w-]*)|(?=\{[{%]))")
 _NOT_READ = ("script", "style", "svg", "code", "pre")
+_PLACEHOLDER = re.compile(r"""\splaceholder="([^"{}<>%]+)\"""")
+# Never visible text: attribute fragments such as class="... or data-x='...
+_ATTRIBUTE = re.compile(r"[\w-]+=[\"']|=\s*$")
 
 
 def _liquid_texts(source: str) -> list[tuple[int, int]]:
@@ -400,7 +472,9 @@ def _liquid_texts(source: str) -> list[tuple[int, int]]:
         text = source[start:end]
         a = start + len(text) - len(text.lstrip())
         b = end - (len(text) - len(text.rstrip()))
-        if inside_html and a < b and "\n" not in source[a:b] and len(_LETTER.findall(plain_text(source[a:b]))) >= 3:
+        piece = source[a:b]
+        if (inside_html and a < b and "\n" not in piece and not _ATTRIBUTE.search(_LIQUID_OUTPUT.sub("", piece))
+                and len(_LETTER.findall(plain_text(piece))) >= 3):
             spans.append((a, b))
 
     while i < len(source):
@@ -430,7 +504,11 @@ def _liquid_texts(source: str) -> list[tuple[int, int]]:
                     quote = char
                 elif char == ">":
                     break
-            name = tag.group(1).lower()
+            # The grey text shown inside an empty field is visible text too
+            for attr in _PLACEHOLDER.finditer(source, tag.end(), i):
+                if len(_LETTER.findall(attr.group(1))) >= 3:
+                    spans.append(attr.span(1))
+            name = (tag.group(1) or "").lower()
             if name in _NOT_READ and not tag.group(0).startswith("</"):
                 end = source.lower().find(f"</{name}", i)
                 i = end if end >= 0 else len(source)
@@ -461,6 +539,132 @@ def _liquid_files(root: Path) -> list[Path]:
     return [f for d in ("layout", "sections", "snippets", "blocks") for f in sorted((root / d).glob("*.liquid"))]
 
 
+# ── Theme editor labels ───────────────────────────────────────────────────────
+# Section names, setting labels, help texts, option labels and default texts written in the theme's
+# code (not the "t:" keys, translated by Shopify from locales/*.schema.json).
+
+_EDITOR_KEYS = ("name", "label", "info", "content", "placeholder")
+_NAME_LIMIT = 25  # Shopify refuses section and block names longer than this
+
+
+def _editor_text(value) -> bool:
+    return isinstance(value, str) and not value.startswith("t:") and len(_LETTER.findall(plain_text(value))) >= 2
+
+
+def _editor_strings(schema, settings_file: bool = False) -> list[tuple[tuple, str, int | None]]:
+    """(path, text, maximum length) of every label of a section schema (or of settings_schema.json)."""
+    found: list[tuple[tuple, str, int | None]] = []
+
+    def text_ids(settings) -> set[str]:
+        return {s.get("id") for s in settings or [] if isinstance(s, dict) and s.get("type") in _TEXT_SETTING_TYPES}
+
+    def walk(node, path: tuple, text_settings: set[str], in_settings: bool) -> None:
+        if isinstance(node, list):
+            for i, child in enumerate(node):
+                walk(child, path + (i,), text_settings, in_settings)
+            return
+        if not isinstance(node, dict):
+            return
+        for key, value in node.items():
+            here = path + (key,)
+            if key in _EDITOR_KEYS and _editor_text(value):
+                limited = key == "name" and not settings_file and not in_settings
+                found.append((here, value, _NAME_LIMIT if limited else None))
+            elif key == "default" and node.get("type") in _TEXT_SETTING_TYPES and _editor_text(value):
+                found.append((here, value, None))
+            elif key == "settings" and isinstance(value, dict):  # preset values
+                for setting_id, setting_value in value.items():
+                    if setting_id in text_settings and _editor_text(setting_value):
+                        found.append((here + (setting_id,), setting_value, None))
+            elif isinstance(value, (dict, list)):
+                walk(value, here, text_settings, in_settings or key in ("settings", "options"))
+
+    if settings_file:
+        for i, group in enumerate(schema if isinstance(schema, list) else []):
+            if i == 0 and isinstance(group, dict) and group.get("name") == "theme_info":
+                continue
+            walk(group, (i,), set(), False)
+        return found
+
+    section_text = text_ids(schema.get("settings"))
+    block_text = {b.get("type"): text_ids(b.get("settings")) for b in schema.get("blocks", []) if isinstance(b, dict)}
+    for key, value in schema.items():
+        if key == "presets" and isinstance(value, list):
+            for i, preset in enumerate(value):
+                if not isinstance(preset, dict):
+                    continue
+                if _editor_text(preset.get("name")):
+                    found.append((("presets", i, "name"), preset["name"], _NAME_LIMIT))
+                walk({"settings": preset.get("settings", {})}, ("presets", i), section_text, False)
+                for j, block in enumerate(preset.get("blocks", []) if isinstance(preset.get("blocks"), list) else []):
+                    if isinstance(block, dict):
+                        walk({"settings": block.get("settings", {})}, ("presets", i, "blocks", j),
+                             block_text.get(block.get("type"), set()), False)
+        elif key == "name" and _editor_text(value):
+            found.append(((key,), value, _NAME_LIMIT))
+        elif key == "blocks" and isinstance(value, list):
+            for i, block in enumerate(value):
+                walk(block, ("blocks", i), set(), False)
+        elif key in ("settings", "default"):
+            walk({key: value} if key == "default" else value, () if key == "default" else (key,), set(), True)
+    return found
+
+
+def _schema_files(root: Path):
+    """(file, parsed schema, is settings_schema.json) of every editable schema of the theme."""
+    for file in sorted((root / "sections").glob("*.liquid")) + sorted((root / "blocks").glob("*.liquid")):
+        match = _SCHEMA.search(file.read_text(encoding="utf-8", errors="replace"))
+        if match:
+            try:
+                yield file, json.loads(match.group(1)), False
+            except ValueError:
+                continue
+    settings = root / "config" / "settings_schema.json"
+    data = _load(settings) if settings.exists() else None
+    if isinstance(data, list):
+        yield settings, data, True
+
+
+def editor_texts(root: Path) -> dict[str, int | None]:
+    """{label: maximum length} of every label of the theme editor."""
+    found: dict[str, int | None] = {}
+    for _, schema, settings_file in _schema_files(root):
+        for _, text, limit in _editor_strings(schema, settings_file):
+            if limit and (found.get(text) is None or found[text] > limit):
+                found[text] = limit
+            else:
+                found.setdefault(text, limit)
+    return found
+
+
+def _set_path(node, path: tuple, value) -> None:
+    for key in path[:-1]:
+        node = node[key]
+    node[path[-1]] = value
+
+
+def _translate_editor(root: Path, translations: dict[str, str]) -> set[Path]:
+    changed: set[Path] = set()
+    for file, schema, settings_file in _schema_files(root):
+        edits = [
+            (path, translations[text]) for path, text, limit in _editor_strings(schema, settings_file)
+            if text in translations and (not limit or len(translations[text]) <= limit)
+        ]
+        if not edits:
+            continue
+        for path, value in edits:
+            _set_path(schema, path, value)
+        dumped = json.dumps(schema, ensure_ascii=False, indent=2)
+        if settings_file:
+            file.write_bytes((dumped + "\n").encode("utf-8"))
+        else:
+            source = file.read_text(encoding="utf-8", errors="replace")
+            match = _SCHEMA.search(source)
+            file.write_bytes((source[:match.start(1)] + "\n" + dumped + "\n" + source[match.end(1):]).encode("utf-8"))
+        changed.add(file)
+    return changed
+
+
 def collect_theme_texts(root: Path, lang: str) -> list[str]:
     """Every text a visitor of this theme can read, outside of the store's own content."""
     defaults = _schema_defaults(root)
@@ -474,6 +678,7 @@ def collect_theme_texts(root: Path, lang: str) -> list[str]:
     for file in _liquid_files(root):
         source = file.read_bytes().decode("utf-8", errors="replace")
         texts += [source[a:b] for a, b in _liquid_texts(source)]
+    texts += list(editor_texts(root))
     return list(dict.fromkeys(texts))
 
 
@@ -506,6 +711,7 @@ def apply_translations(root: Path, lang: str, translations: dict[str, str]) -> s
         if result != source:
             file.write_bytes(result.encode("utf-8"))
             modified.add(file.relative_to(root).as_posix())
+    modified |= {f.relative_to(root).as_posix() for f in _translate_editor(root, translations)}
     return modified
 
 
@@ -526,7 +732,7 @@ async def find_theme_translations(structure, apply, lang: str, keep: list[str]) 
             trial = ThemeStructure(session_id=structure.session_id, extract_dir=root)
             load_editable_files(trial)
             apply(trial)
-            return collect_theme_texts(root, lang)
+            return collect_theme_texts(root, lang), editor_texts(root)
 
-    texts = await asyncio.to_thread(build)
-    return await translate_wrong_texts(texts, lang, keep)
+    texts, labels = await asyncio.to_thread(build)
+    return await translate_wrong_texts(texts, lang, keep, {t: n for t, n in labels.items() if n})

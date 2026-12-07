@@ -392,6 +392,20 @@ def _rebuild_to_story_structure(ed: Path) -> bool:
     return changed
 
 
+def prepare_theme_structure(ed: Path) -> bool:
+    """Give an uploaded theme the page structure of the Story theme. Returns True if files changed.
+
+    Elite themes are rebuilt with their own sections (elite_structure). A Story theme is left as it is;
+    a bare theme without the Story section files is rebuilt from the bundled Story reference.
+    """
+    from app.services.theme.elite_structure import is_elite, rebuild_elite_structure
+    if is_elite(ed):
+        return bool(rebuild_elite_structure(ed))
+    if not _is_story_structure(ed):
+        return _rebuild_to_story_structure(ed)
+    return False
+
+
 def apply_generated_texts(
     structure: ThemeStructure,
     all_results: dict,
@@ -400,8 +414,18 @@ def apply_generated_texts(
     store_name: str = "",
     delivery_delay: str = "",
     return_policy_days: str = "30",
+    store_email: str = "",
+    product_name: str = "",
 ) -> set[str]:
     """Apply all generated texts to theme files. Returns set of modified rel-paths."""
+    from app.services.theme.elite_structure import is_elite
+    if is_elite(structure.extract_dir):
+        from app.services.theme.elite_modifier import apply_elite_texts
+        return apply_elite_texts(
+            structure, all_results, language=language, store_name=store_name, store_email=store_email,
+            delivery_delay=delivery_delay, return_policy_days=return_policy_days, product_name=product_name,
+        )
+
     modified: set[str] = set()
     ed = structure.extract_dir
     pf = structure.parsed_files
@@ -473,6 +497,144 @@ def apply_generated_texts(
     _switch_locale_files(ed, language)
 
     return modified
+
+
+
+# ── Fixed texts shared by every supported theme (Story, Elite) ────────────────
+
+_DELIVERY_HEADING = {
+    "fr": "Informations sur la livraison",
+    "en": "Delivery information",
+    "de": "Lieferinformationen",
+    "da": "Leveringsoplysninger",
+    "sv": "Leveransinformation",
+    "no": "Leveringsinformasjon",
+    "fi": "Toimitusehdot",
+    "es": "Información de envío",
+    "pt": "Informações de entrega",
+    "it": "Informazioni sulla spedizione",
+    "nl": "Leveringsinformatie",
+    "pl": "Informacje o dostawie",
+    "ru": "Информация о доставке",
+}
+
+_DELIVERY_BODY = {
+    "fr": "<p>Nos délais de livraison sont de <strong>{d}</strong>. Livraison suivie incluse.</p><p>Satisfait ou remboursé sous <strong>{r} jours</strong>.</p>",
+    "en": "<p>Our delivery times are <strong>{d}</strong>. Tracked shipping included.</p><p>Satisfied or refunded within <strong>{r} days</strong>.</p>",
+    "de": "<p>Unsere Lieferzeiten betragen <strong>{d}</strong>. Sendungsverfolgung inklusive.</p><p>Zufrieden oder Geld zurück innerhalb von <strong>{r} Tagen</strong>.</p>",
+    "da": "<p>Vores leveringstider er <strong>{d}</strong>. Sporbar levering inkluderet.</p><p>Tilfreds eller pengene tilbage inden for <strong>{r} dage</strong>.</p>",
+    "sv": "<p>Våra leveranstider är <strong>{d}</strong>. Spårbar leverans ingår.</p><p>Nöjd eller pengarna tillbaka inom <strong>{r} dagar</strong>.</p>",
+    "no": "<p>Våre leveringstider er <strong>{d}</strong>. Sporet levering inkludert.</p><p>Fornøyd eller pengene tilbake innen <strong>{r} dager</strong>.</p>",
+    "fi": "<p>Toimitusaikamme on <strong>{d}</strong>. Seurattava toimitus sisältyy.</p><p>Tyytyväinen tai rahat takaisin <strong>{r} päivän</strong> kuluessa.</p>",
+    "es": "<p>Nuestros plazos de entrega son de <strong>{d}</strong>. Envío con seguimiento incluido.</p><p>Satisfecho o reembolsado en <strong>{r} días</strong>.</p>",
+    "pt": "<p>Nossos prazos de entrega são de <strong>{d}</strong>. Envio rastreado incluído.</p><p>Satisfeito ou reembolsado em <strong>{r} dias</strong>.</p>",
+    "it": "<p>I nostri tempi di consegna sono di <strong>{d}</strong>. Spedizione tracciata inclusa.</p><p>Soddisfatto o rimborsato entro <strong>{r} giorni</strong>.</p>",
+    "nl": "<p>Onze levertijden zijn <strong>{d}</strong>. Getraceerde verzending inbegrepen.</p><p>Tevreden of terugbetaald binnen <strong>{r} dagen</strong>.</p>",
+    "pl": "<p>Nasze czasy dostawy wynoszą <strong>{d}</strong>. Przesyłka śledzona w zestawie.</p><p>Zadowolony lub zwrot pieniędzy w ciągu <strong>{r} dni</strong>.</p>",
+    "ru": "<p>Сроки доставки составляют <strong>{d}</strong>. Включено отслеживание.</p><p>Удовлетворены или вернём деньги в течение <strong>{r} дней</strong>.</p>",
+}
+
+_DELIVERY_TODAY = {
+    "fr": "Commande", "en": "Order", "de": "Bestellung", "da": "Bestilling",
+    "sv": "Beställning", "no": "Bestilling", "fi": "Tilaus", "es": "Pedido",
+    "pt": "Pedido", "it": "Ordine", "nl": "Bestelling", "pl": "Zamówienie", "ru": "Заказ",
+}
+
+_DELIVERY_READY = {
+    "fr": "Commande Prête", "en": "Order Ready", "de": "Bestellung Bereit",
+    "da": "Ordre Klar", "sv": "Order Klar", "no": "Ordre Klar", "fi": "Tilaus Valmis",
+    "es": "Pedido Listo", "pt": "Pedido Pronto", "it": "Ordine Pronto",
+    "nl": "Bestelling Klaar", "pl": "Zamówienie Gotowe", "ru": "Заказ Готов",
+}
+
+_DELIVERED = {
+    "fr": "Livraison", "en": "Delivery", "de": "Lieferung", "da": "Levering",
+    "sv": "Leverans", "no": "Levering", "fi": "Toimitus", "es": "Entrega",
+    "pt": "Entrega", "it": "Consegna", "nl": "Levering", "pl": "Dostawa", "ru": "Доставка",
+}
+
+_TRACKING_TEXTS = {
+    "fr": ("Suivre ma commande", "Entrez le numéro de votre commande pour connaître sa position actuelle.", "Suivre", "Numéro de suivi de commande"),
+    "en": ("Track my order", "Enter your order number to find out its current location.", "Track", "Order tracking number"),
+    "de": ("Meine Bestellung verfolgen", "Geben Sie Ihre Bestellnummer ein, um den aktuellen Status zu sehen.", "Verfolgen", "Sendungsverfolgungsnummer"),
+    "da": ("Spor min ordre", "Indtast dit ordrenummer for at finde ud af den aktuelle placering.", "Spor", "Ordresporingsnummer"),
+    "sv": ("Spåra min beställning", "Ange ditt ordernummer för att se aktuell plats.", "Spåra", "Orderspårningsnummer"),
+    "no": ("Spor min bestilling", "Oppgi bestillingsnummeret ditt for å se aktuell plassering.", "Spor", "Sporingsnummer for bestilling"),
+    "fi": ("Seuraa tilaustani", "Syötä tilausnumerosi nähdäksesi sen nykyinen sijainti.", "Seuraa", "Tilauksen seurantanumero"),
+    "es": ("Seguir mi pedido", "Introduce el número de tu pedido para conocer su ubicación actual.", "Seguir", "Número de seguimiento del pedido"),
+    "pt": ("Rastrear meu pedido", "Insira o número do seu pedido para saber a sua localização atual.", "Rastrear", "Número de rastreamento do pedido"),
+    "it": ("Traccia il mio ordine", "Inserisci il numero del tuo ordine per conoscere la sua posizione attuale.", "Traccia", "Numero di tracciamento dell'ordine"),
+    "nl": ("Volg mijn bestelling", "Voer uw bestelnummer in om de huidige locatie te weten.", "Volgen", "Bestelling trackingnummer"),
+    "pl": ("Śledź moje zamówienie", "Wpisz numer zamówienia, aby poznać jego aktualną lokalizację.", "Śledź", "Numer śledzenia zamówienia"),
+    "ru": ("Отследить заказ", "Введите номер заказа, чтобы узнать его текущее местонахождение.", "Отследить", "Номер отслеживания заказа"),
+}
+
+_NEWSLETTER_HEADINGS = {
+    "fr": "REJOIGNEZ L'ÉQUIPE {store} !",
+    "en": "JOIN THE {store} TEAM!",
+    "de": "WERDEN SIE TEIL DES TEAMS {store}!",
+    "da": "BLIV EN DEL AF {store} TEAMET!",
+    "sv": "GÅ MED I {store} TEAMET!",
+    "no": "BLI MED I {store} TEAMET!",
+    "fi": "LIITY {store} TIIMIIN!",
+    "es": "¡ÚNETE AL EQUIPO {store}!",
+    "pt": "JUNTE-SE À EQUIPE {store}!",
+    "it": "UNISCITI AL TEAM {store}!",
+    "nl": "WORD LID VAN HET TEAM {store}!",
+    "pl": "DOŁĄCZ DO ZESPOŁU {store}!",
+    "ru": "ПРИСОЕДИНЯЙТЕСЬ К КОМАНДЕ {store}!",
+}
+
+_CTA = {
+    "fr": "Découvrez", "en": "Discover", "de": "Entdecken",
+    "da": "Opdag", "sv": "Upptäck", "no": "Oppdag", "fi": "Tutustu",
+    "es": "Descubra", "pt": "Descubra", "it": "Scopra",
+    "nl": "Ontdek", "pl": "Odkryj", "ru": "Откройте",
+}
+
+
+def delivery_accordion(language: str, delay: str, return_days: str, ai_ui: dict) -> tuple[str, str]:
+    """Title and HTML text of the delivery accordion of the product page."""
+    lang = language[:2].lower()
+    heading = _DELIVERY_HEADING.get(lang) or ai_ui.get("delivery_heading") or _DELIVERY_HEADING["en"]
+    if ai_ui.get("delivery_body"):
+        # AI-translated delivery body for non-13 languages: replace $delay/$return placeholders
+        body = ai_ui["delivery_body"].replace("$delay", delay or "3-5 days").replace("$return", return_days or "30")
+        html = f"<p>{body}</p>"
+    else:
+        html = _DELIVERY_BODY.get(lang, _DELIVERY_BODY["en"]).format(d=delay or "3-5 jours", r=return_days or "30")
+    return heading, _sanitize_richtext(html)
+
+
+def delivery_steps(language: str, ai_ui: dict) -> tuple[str, str, str]:
+    """Labels of the 3 steps of the delivery estimation: ordered, ready, delivered."""
+    lang = language[:2].lower()
+    return tuple(
+        table.get(lang) or ai_ui.get(key) or table["en"]
+        for table, key in (
+            (_DELIVERY_TODAY, "delivery_today"), (_DELIVERY_READY, "delivery_ready"), (_DELIVERED, "delivery_delivered"),
+        )
+    )
+
+
+def tracking_texts(language: str, ai_ui: dict) -> tuple[str, str, str, str]:
+    """Order tracking page: heading, description, button, field label."""
+    fixed = _TRACKING_TEXTS.get(language[:2].lower())
+    if fixed:
+        return fixed
+    keys = ("tracking_heading", "tracking_description", "tracking_button", "tracking_label")
+    return tuple(ai_ui.get(k) or _TRACKING_TEXTS["en"][i] for i, k in enumerate(keys))
+
+
+def newsletter_heading(language: str, store_name: str, footer: dict) -> str:
+    """AI heading for languages outside the 13 fixed ones (it includes the store name), fixed otherwise."""
+    lang = language[:2].lower()
+    table = _NEWSLETTER_HEADINGS.get(lang) or _NEWSLETTER_HEADINGS["en"]
+    return footer.get("newsletter_heading") or table.format(store=(store_name or "").upper())
+
+
+def default_cta(language: str) -> str:
+    return _CTA.get(language[:2].lower(), _CTA["en"])
 
 
 # ── Navigation helpers (read-only on parsed data) ─────────────────────────────
@@ -993,15 +1155,9 @@ def _apply_homepage(ed: Path, pf: dict, hp: dict, language: str = "fr", store_na
 
     reps: list[tuple[dict, str, str]] = []
 
-    _cta_map = {
-        "fr": "Découvrez", "en": "Discover", "de": "Entdecken",
-        "da": "Opdag", "sv": "Upptäck", "no": "Oppdag", "fi": "Tutustu",
-        "es": "Descubra", "pt": "Descubra", "it": "Scopra",
-        "nl": "Ontdek", "pl": "Odkryj", "ru": "Откройте",
-    }
     # Use AI-generated CTA if available, otherwise fall back to map (English if unknown)
     _lang2 = language[:2].lower()
-    cta = hp.get("cta_button_text") or _cta_map.get(_lang2, _cta_map["en"])
+    cta = hp.get("cta_button_text") or default_cta(language)
 
     # A — Bannière(s): slogan (inline_richtext) + CTA button text
     banner = _section_by_type(data, "banner")
@@ -1330,74 +1486,17 @@ def _apply_product_page(ed: Path, pf: dict, pp: dict, hp: dict, language: str = 
             _rep(reps, s, "text3",
                  _sanitize_richtext(pp["adoption"].get("text", "")))
         # D4 — Delivery accordion (heading4 / text4) — hardcoded multilingual
-        _delivery_h4 = {
-            "fr": "Informations sur la livraison",
-            "en": "Delivery information",
-            "de": "Lieferinformationen",
-            "da": "Leveringsoplysninger",
-            "sv": "Leveransinformation",
-            "no": "Leveringsinformasjon",
-            "fi": "Toimitusehdot",
-            "es": "Información de envío",
-            "pt": "Informações de entrega",
-            "it": "Informazioni sulla spedizione",
-            "nl": "Leveringsinformatie",
-            "pl": "Informacje o dostawie",
-            "ru": "Информация о доставке",
-        }
-        _delivery_t4_tpl = {
-            "fr": "<p>Nos délais de livraison sont de <strong>{d}</strong>. Livraison suivie incluse.</p><p>Satisfait ou remboursé sous <strong>{r} jours</strong>.</p>",
-            "en": "<p>Our delivery times are <strong>{d}</strong>. Tracked shipping included.</p><p>Satisfied or refunded within <strong>{r} days</strong>.</p>",
-            "de": "<p>Unsere Lieferzeiten betragen <strong>{d}</strong>. Sendungsverfolgung inklusive.</p><p>Zufrieden oder Geld zurück innerhalb von <strong>{r} Tagen</strong>.</p>",
-            "da": "<p>Vores leveringstider er <strong>{d}</strong>. Sporbar levering inkluderet.</p><p>Tilfreds eller pengene tilbage inden for <strong>{r} dage</strong>.</p>",
-            "sv": "<p>Våra leveranstider är <strong>{d}</strong>. Spårbar leverans ingår.</p><p>Nöjd eller pengarna tillbaka inom <strong>{r} dagar</strong>.</p>",
-            "no": "<p>Våre leveringstider er <strong>{d}</strong>. Sporet levering inkludert.</p><p>Fornøyd eller pengene tilbake innen <strong>{r} dager</strong>.</p>",
-            "fi": "<p>Toimitusaikamme on <strong>{d}</strong>. Seurattava toimitus sisältyy.</p><p>Tyytyväinen tai rahat takaisin <strong>{r} päivän</strong> kuluessa.</p>",
-            "es": "<p>Nuestros plazos de entrega son de <strong>{d}</strong>. Envío con seguimiento incluido.</p><p>Satisfecho o reembolsado en <strong>{r} días</strong>.</p>",
-            "pt": "<p>Nossos prazos de entrega são de <strong>{d}</strong>. Envio rastreado incluído.</p><p>Satisfeito ou reembolsado em <strong>{r} dias</strong>.</p>",
-            "it": "<p>I nostri tempi di consegna sono di <strong>{d}</strong>. Spedizione tracciata inclusa.</p><p>Soddisfatto o rimborsato entro <strong>{r} giorni</strong>.</p>",
-            "nl": "<p>Onze levertijden zijn <strong>{d}</strong>. Getraceerde verzending inbegrepen.</p><p>Tevreden of terugbetaald binnen <strong>{r} dagen</strong>.</p>",
-            "pl": "<p>Nasze czasy dostawy wynoszą <strong>{d}</strong>. Przesyłka śledzona w zestawie.</p><p>Zadowolony lub zwrot pieniędzy w ciągu <strong>{r} dni</strong>.</p>",
-            "ru": "<p>Сроки доставки составляют <strong>{d}</strong>. Включено отслеживание.</p><p>Удовлетворены или вернём деньги в течение <strong>{r} дней</strong>.</p>",
-        }
-        _h4 = _delivery_h4.get(_lang) or ai_ui.get("delivery_heading") or _delivery_h4["en"]
-        if ai_ui.get("delivery_body"):
-            # AI-translated delivery body for non-13 languages: replace $delay/$return placeholders
-            _body = (
-                ai_ui["delivery_body"]
-                .replace("$delay", delivery_delay or "3-5 days")
-                .replace("$return", return_policy_days or "30")
-            )
-            _t4_raw = f"<p>{_body}</p>"
-        else:
-            _t4_raw = _delivery_t4_tpl.get(_lang, _delivery_t4_tpl["en"]).format(
-                d=delivery_delay or "3-5 jours", r=return_policy_days or "30"
-            )
+        _h4, _t4 = delivery_accordion(language, delivery_delay, return_policy_days, ai_ui)
         _rep(reps, s, "heading4", _h4)
-        _rep(reps, s, "text4", _sanitize_richtext(_t4_raw))
+        _rep(reps, s, "text4", _t4)
         break
 
     # D5 — Delivery estimation block labels (hardcoded multilingual)
-    _today_l = {
-        "fr": "Commande", "en": "Order", "de": "Bestellung", "da": "Bestilling",
-        "sv": "Beställning", "no": "Bestilling", "fi": "Tilaus", "es": "Pedido",
-        "pt": "Pedido", "it": "Ordine", "nl": "Bestelling", "pl": "Zamówienie", "ru": "Заказ",
-    }
-    _ready_l = {
-        "fr": "Commande Prête", "en": "Order Ready", "de": "Bestellung Bereit",
-        "da": "Ordre Klar", "sv": "Order Klar", "no": "Ordre Klar", "fi": "Tilaus Valmis",
-        "es": "Pedido Listo", "pt": "Pedido Pronto", "it": "Ordine Pronto",
-        "nl": "Bestelling Klaar", "pl": "Zamówienie Gotowe", "ru": "Заказ Готов",
-    }
-    _delivered_l = {
-        "fr": "Livraison", "en": "Delivery", "de": "Lieferung", "da": "Levering",
-        "sv": "Leverans", "no": "Levering", "fi": "Toimitus", "es": "Entrega",
-        "pt": "Entrega", "it": "Consegna", "nl": "Levering", "pl": "Dostawa", "ru": "Доставка",
-    }
+    _today, _ready, _delivered = delivery_steps(language, ai_ui)
     for _, blk in _blocks_by_type(msec, "delivery_estimation"):
-        _rep(reps, _settings(blk), "today_info", _today_l.get(_lang) or ai_ui.get("delivery_today") or _today_l["en"])
-        _rep(reps, _settings(blk), "ready_info", _ready_l.get(_lang) or ai_ui.get("delivery_ready") or _ready_l["en"])
-        _rep(reps, _settings(blk), "delivered_info", _delivered_l.get(_lang) or ai_ui.get("delivery_delivered") or _delivered_l["en"])
+        _rep(reps, _settings(blk), "today_info", _today)
+        _rep(reps, _settings(blk), "ready_info", _ready)
+        _rep(reps, _settings(blk), "delivered_info", _delivered)
         break
 
     # F — Image avant/après et image avec texte : une idée différente par section.
@@ -1584,29 +1683,7 @@ def _apply_tracking_page(ed: Path, pf: dict, language: str = "fr", ai_ui: dict =
         return False
 
     _lang2 = language[:2].lower()
-    _texts = {
-        "fr": ("Suivre ma commande", "Entrez le numéro de votre commande pour connaître sa position actuelle.", "Suivre", "Numéro de suivi de commande"),
-        "en": ("Track my order", "Enter your order number to find out its current location.", "Track", "Order tracking number"),
-        "de": ("Meine Bestellung verfolgen", "Geben Sie Ihre Bestellnummer ein, um den aktuellen Status zu sehen.", "Verfolgen", "Sendungsverfolgungsnummer"),
-        "da": ("Spor min ordre", "Indtast dit ordrenummer for at finde ud af den aktuelle placering.", "Spor", "Ordresporingsnummer"),
-        "sv": ("Spåra min beställning", "Ange ditt ordernummer för att se aktuell plats.", "Spåra", "Orderspårningsnummer"),
-        "no": ("Spor min bestilling", "Oppgi bestillingsnummeret ditt for å se aktuell plassering.", "Spor", "Sporingsnummer for bestilling"),
-        "fi": ("Seuraa tilaustani", "Syötä tilausnumerosi nähdäksesi sen nykyinen sijainti.", "Seuraa", "Tilauksen seurantanumero"),
-        "es": ("Seguir mi pedido", "Introduce el número de tu pedido para conocer su ubicación actual.", "Seguir", "Número de seguimiento del pedido"),
-        "pt": ("Rastrear meu pedido", "Insira o número do seu pedido para saber a sua localização atual.", "Rastrear", "Número de rastreamento do pedido"),
-        "it": ("Traccia il mio ordine", "Inserisci il numero del tuo ordine per conoscere la sua posizione attuale.", "Traccia", "Numero di tracciamento dell'ordine"),
-        "nl": ("Volg mijn bestelling", "Voer uw bestelnummer in om de huidige locatie te weten.", "Volgen", "Bestelling trackingnummer"),
-        "pl": ("Śledź moje zamówienie", "Wpisz numer zamówienia, aby poznać jego aktualną lokalizację.", "Śledź", "Numer śledzenia zamówienia"),
-        "ru": ("Отследить заказ", "Введите номер заказа, чтобы узнать его текущее местонахождение.", "Отследить", "Номер отслеживания заказа"),
-    }
-    _tp = _texts.get(_lang2)
-    if _tp:
-        heading, description, button, track = _tp
-    else:
-        heading = ai_ui.get("tracking_heading") or _texts["en"][0]
-        description = ai_ui.get("tracking_description") or _texts["en"][1]
-        button = ai_ui.get("tracking_button") or _texts["en"][2]
-        track = ai_ui.get("tracking_label") or _texts["en"][3]
+    heading, description, button, track = tracking_texts(language, ai_ui)
 
     reps: list[tuple[dict, str, str]] = []
 
@@ -1730,32 +1807,12 @@ def _apply_footer(ed: Path, pf: dict, gt: dict, language: str = "fr", store_name
         return False
 
     _lang2 = language[:2].lower()
-    _store_upper = store_name.upper() if store_name else ""
-    _newsletter_headings = {
-        "fr": f"REJOIGNEZ L'ÉQUIPE {_store_upper} !",
-        "en": f"JOIN THE {_store_upper} TEAM!",
-        "de": f"WERDEN SIE TEIL DES TEAMS {_store_upper}!",
-        "da": f"BLIV EN DEL AF {_store_upper} TEAMET!",
-        "sv": f"GÅ MED I {_store_upper} TEAMET!",
-        "no": f"BLI MED I {_store_upper} TEAMET!",
-        "fi": f"LIITY {_store_upper} TIIMIIN!",
-        "es": f"¡ÚNETE AL EQUIPO {_store_upper}!",
-        "pt": f"JUNTE-SE À EQUIPE {_store_upper}!",
-        "it": f"UNISCITI AL TEAM {_store_upper}!",
-        "nl": f"WORD LID VAN HET TEAM {_store_upper}!",
-        "pl": f"DOŁĄCZ DO ZESPOŁU {_store_upper}!",
-        "ru": f"ПРИСОЕДИНЯЙТЕСЬ К КОМАНДЕ {_store_upper}!",
-    }
     reps: list[tuple[dict, str, str]] = []
     footer = gt.get("footer", {})
 
     # Use AI-generated newsletter heading for non-13 languages (it includes the store name),
     # otherwise use the hardcoded multilingual dict.
-    _newsletter_heading = (
-        footer.get("newsletter_heading")
-        or _newsletter_headings.get(_lang2)
-        or _newsletter_headings["en"]
-    )
+    _newsletter_heading = newsletter_heading(language, store_name, footer)
 
     for _, sec in data.get("sections", {}).items():
         stype = sec.get("type", "")
@@ -2304,6 +2361,29 @@ def _fill_missing_locale_keys(en_path: Path, target_path: Path) -> None:
     target_path.write_bytes((_SHOPIFY_LOCALE_HEADER + json_body + "\n").encode("utf-8"))
 
 
+def _used_keys(patches: dict, sections_dir: Path) -> dict:
+    """The translation keys of `patches` that the theme's sections really use ("t:sections.x.y").
+
+    These patches were written for the Story theme: another theme (Elite) does not use them, and a
+    key that no section uses is reported by Shopify's theme checker.
+    """
+    code = "\n".join(f.read_text(encoding="utf-8", errors="replace") for f in sections_dir.glob("*.liquid"))
+
+    def keep(node: dict, prefix: str) -> dict:
+        kept = {}
+        for key, value in node.items():
+            path = f"{prefix}.{key}" if prefix else key
+            if isinstance(value, dict):
+                child = keep(value, path)
+                if child:
+                    kept[key] = child
+            elif f"t:{path}" in code:
+                kept[key] = value
+        return kept
+
+    return keep(patches, "")
+
+
 def _merge_schema_with_en(fr_path: Path, en_path: Path, out_path: Path) -> None:
     """Merge EN schema keys into FR schema (in-place safe write).
 
@@ -2390,7 +2470,7 @@ def _merge_schema_with_en(fr_path: Path, en_path: Path, out_path: Path) -> None:
         },
     }
 
-    merged = _deep_merge(merged, _HARDCODED_PATCHES)
+    merged = _deep_merge(merged, _used_keys(_HARDCODED_PATCHES, out_path.parent.parent / "sections"))
 
     # Write with LF line endings + Shopify comment header (present in all original locale files)
     json_body = _json.dumps(merged, ensure_ascii=False, indent=2).replace("\r\n", "\n").replace("\r", "\n")

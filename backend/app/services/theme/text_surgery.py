@@ -27,15 +27,17 @@ def _encode(value: str) -> str:
     return json.dumps(value, ensure_ascii=False).replace("/", "\\/")
 
 
-def _scan(raw: str) -> tuple[dict[JsonPath, tuple[int, int]], dict[JsonPath, int]]:
-    """Return the position of every string value, and of the start of every object's content."""
+def _scan(raw: str) -> tuple[dict[JsonPath, tuple[int, int]], dict[JsonPath, int], set[JsonPath]]:
+    """Return the position of every string value, of the start of every object's content, and every path."""
     strings: dict[JsonPath, tuple[int, int]] = {}
     objects: dict[JsonPath, int] = {}
+    paths: set[JsonPath] = set()
 
     def skip(i: int) -> int:
         return _SPACE.match(raw, i).end()
 
     def value(i: int, path: JsonPath) -> int:
+        paths.add(path)
         i = skip(i)
         char = raw[i]
         if char == '"':
@@ -63,7 +65,7 @@ def _scan(raw: str) -> tuple[dict[JsonPath, tuple[int, int]], dict[JsonPath, int
 
     header = COMMENT_PATTERN.match(raw)
     value(header.end() if header else 0, ())
-    return strings, objects
+    return strings, objects, paths
 
 
 def apply_edits(file_path: Path, edits: dict[JsonPath, str]) -> int:
@@ -75,17 +77,20 @@ def apply_edits(file_path: Path, edits: dict[JsonPath, str]) -> int:
         return 0
 
     raw = file_path.read_bytes().decode("utf-8")
-    strings, objects = _scan(raw)
+    strings, objects, existing = _scan(raw)
 
     patches: list[tuple[int, int, str]] = []
+    added: dict[JsonPath, list[str]] = {}  # new fields, grouped by the object they go into
     for path, new in edits.items():
         if path in strings:
             start, end = strings[path]
             patches.append((start, end, _encode(new)))
-        elif path and path[:-1] in objects:
-            start = objects[path[:-1]]
-            separator = "" if raw[_SPACE.match(raw, start).end()] == "}" else ","
-            patches.append((start, start, f"{_encode(path[-1])}:{_encode(new)}{separator}"))
+        elif path and path[:-1] in objects and path not in existing:  # never a second key of the same name
+            added.setdefault(path[:-1], []).append(f"{_encode(path[-1])}:{_encode(new)}")
+    for parent, fields in added.items():
+        start = objects[parent]
+        empty = raw[_SPACE.match(raw, start).end()] == "}"
+        patches.append((start, start, ",".join(fields) + ("" if empty else ",")))
 
     # From the end to the beginning, so that earlier positions stay valid
     for start, end, text in sorted(patches, key=lambda p: p[0], reverse=True):
@@ -94,7 +99,7 @@ def apply_edits(file_path: Path, edits: dict[JsonPath, str]) -> int:
     if patches:
         # write_bytes() keeps line endings unchanged on all platforms (write_text() adds CRLF on Windows)
         file_path.write_bytes(raw.encode("utf-8"))
-    return len(patches)
+    return len(edits) if patches else 0
 
 
 def _paths_by_identity(data) -> dict[int, JsonPath]:

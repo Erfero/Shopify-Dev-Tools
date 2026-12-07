@@ -32,7 +32,8 @@ from app.services.theme.theme_parser import extract_theme, cleanup_session, load
 from app.services.theme.text_mapper import extract_text_slots
 from app.services.theme.ai_generator import generate_all_texts, generate_single_section, spec_titles
 from app.services.theme.mock_generator import generate_mock_texts
-from app.services.theme.theme_modifier import apply_generated_texts, _is_story_structure, _rebuild_to_story_structure
+from app.services.theme.elite_structure import is_elite
+from app.services.theme.theme_modifier import apply_generated_texts, prepare_theme_structure
 from app.services.theme.theme_translator import apply_translations, find_theme_translations, localize_delay
 from app.services.theme.theme_exporter import export_theme, required_pages
 from app.utils.json_handler import read_theme_json, detect_json_format
@@ -162,29 +163,17 @@ async def _restore_session(session_id: str) -> dict | None:
         finally:
             tmp_zip.unlink(missing_ok=True)
 
-        # Rebuild only themes that truly lack the Story section files (e.g. a bare
-        # custom theme) to Story structure on restore too, since the DB ZIP holds
-        # the original unmodified theme. Detection is file-existence based (see
-        # _is_story_structure) so an up-to-date Story Theme release is never
-        # wrongly rebuilt from the stale bundled reference.
-        if not _is_story_structure(structure.extract_dir):
-            try:
-                _rebuild_to_story_structure(structure.extract_dir)
-            except Exception as e:
-                logger.error("Session %s: _rebuild_to_story_structure failed (continuing): %s", session_id, e)
-            for rel_path in EDITABLE_JSON_FILES:
-                file_path = structure.extract_dir / rel_path
-                if file_path.exists():
-                    try:
-                        data, comment = read_theme_json(file_path)
-                        is_compact = detect_json_format(file_path)
-                        structure.parsed_files[rel_path] = (data, comment, is_compact)
-                    except Exception:
-                        pass
-            structure.templates_found = [
-                rp for rp in EDITABLE_JSON_FILES
-                if rp.startswith("templates/") and (structure.extract_dir / rp).exists()
-            ]
+        # The DB ZIP holds the original theme: give it the Story page structure again
+        # (Elite themes with their own sections, bare themes from the Story reference).
+        try:
+            prepare_theme_structure(structure.extract_dir)
+        except Exception as e:
+            logger.error("Session %s: prepare_theme_structure failed (continuing): %s", session_id, e)
+        load_editable_files(structure)
+        structure.templates_found = [
+            rp for rp in EDITABLE_JSON_FILES
+            if rp.startswith("templates/") and (structure.extract_dir / rp).exists()
+        ]
 
         # Disk meta was empty — try to restore config fields from DB
         if not meta.get("language"):
@@ -327,14 +316,11 @@ async def upload_theme(theme_file: UploadFile = File(...)):
     finally:
         temp_zip.unlink(missing_ok=True)
 
-    # Only rebuild themes that truly lack the Story section files (a bare custom
-    # theme with none of comparaison-list/specs/icons/ugc). Detection is based on
-    # the section .liquid files actually existing (see _is_story_structure), not
-    # on whether the theme's own default templates happen to use them yet — so an
-    # up-to-date Story Theme release is never wrongly rebuilt from the stale
-    # bundled reference in theme_reference/.
-    if not _is_story_structure(structure.extract_dir):
-        _rebuild_to_story_structure(structure.extract_dir)
+    # Story page structure: Elite themes are rebuilt with their own sections, a Story theme is
+    # left as it is, a bare theme is rebuilt from the bundled Story reference (see
+    # prepare_theme_structure; Story detection is file-based so an up-to-date Story release
+    # is never replaced by the stale reference).
+    if prepare_theme_structure(structure.extract_dir):
         # Refresh parsed_files so extract_text_slots sees the rebuilt templates
         for rel_path in EDITABLE_JSON_FILES:
             file_path = structure.extract_dir / rel_path
@@ -459,11 +445,13 @@ async def generate_theme(
         _start_time = _time.monotonic()
 
         generator_fn = generate_mock_texts if settings.use_mock else generate_all_texts
+        theme_family = "elite" if is_elite(session["structure"].extract_dir) else "story"
         # The form's default delay is written in French
         delay = delivery_delay if settings.use_mock else await localize_delay(delivery_delay, language)
         session["delivery_delay_local"] = delay
 
         async for step_id, status, data in generator_fn(
+            theme_family=theme_family,
             store_name=store_name,
             store_email=store_email,
             product_names=parsed_product_names,
@@ -553,6 +541,7 @@ async def generate_theme(
                     lambda trial: apply_generated_texts(
                         trial, all_results, language=language, target_gender=target_gender,
                         store_name=store_name, delivery_delay=delay, return_policy_days=return_policy_days,
+                        store_email=store_email, product_name=(parsed_product_names or [""])[0],
                     ),
                     language,
                     [store_name, *parsed_product_names],
@@ -629,7 +618,11 @@ async def apply_theme(
         # original in-memory cache) so text surgery can find the current values.
         load_editable_files(structure)
 
-        modified_files = apply_generated_texts(structure, all_results, language=language, target_gender=target_gender, store_name=store_name, delivery_delay=delivery_delay, return_policy_days=return_policy_days)
+        modified_files = apply_generated_texts(
+            structure, all_results, language=language, target_gender=target_gender, store_name=store_name,
+            delivery_delay=delivery_delay, return_policy_days=return_policy_days,
+            store_email=session.get("store_email", ""), product_name=(session.get("product_names") or [""])[0],
+        )
 
         # Texts the generator does not cover, translated during the Generate step
         modified_files |= apply_translations(structure.extract_dir, language, session.get("translations") or {})
@@ -877,6 +870,7 @@ async def regenerate_section(
         result_data: dict | None = None
 
         async for step_id, status, data in generate_single_section(
+            theme_family="elite" if is_elite(session["structure"].extract_dir) else "story",
             section=section,
             store_name=store_name,
             store_email=store_email,
@@ -972,6 +966,8 @@ def _step_message(step_id: str, status: str, data: dict | None = None) -> str:
         "complete":     "Génération terminée",
     }
     label = labels.get(step_id, step_id)
+    if step_id == "reviews" and status == "done" and not data:
+        return "Avis clients : sections prêtes à recevoir vos vrais avis"
     if step_id == "research" and status == "done" and not data:
         return "Recherche internet indisponible : textes basés sur vos informations"
     if status == "generating":

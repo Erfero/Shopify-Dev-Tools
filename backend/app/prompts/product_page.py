@@ -104,6 +104,13 @@ def build_product_page_prompt(context: dict) -> tuple[str, str]:
         )
         ugc_example = "Regardez comme il est beau"
 
+    # Elite: the product page review block is left for real reviews
+    mini_reviews = "" if context.get("theme_family") == "elite" else f'''  "mini_reviews": [
+    {{"name": "First name N. (consistent with {gender} audience)", "text": "Short review: 2 simple sentences, no HTML."}},
+    {{"name": "First name N.", "text": "Different short review: 2 sentences."}},
+    {{"name": "First name N.", "text": "Different short review: 2 sentences."}}
+  ],
+'''
     used_titles = ""
     if context.get("home_spec_titles"):
         used_titles = (
@@ -155,12 +162,7 @@ Public : {plural_label}
     "text": "Produit à base d'ingrédients → '<ul><li><strong>Ingrédient</strong> : à quoi il sert</li>...</ul>'. Sinon → '<ul><li><strong>Caractéristique</strong> : à quoi elle sert</li>...</ul>'. 3 à 5 lignes, uniquement des choses écrites par le vendeur ou visibles sur les photos."
   }},
   "ugc_heading": "Titre court au-dessus des vidéos du produit en action (ex : {ugc_example})",
-  "mini_reviews": [
-    {{"name": "First name N. (consistent with {gender} audience)", "text": "Short review: 2 simple sentences, no HTML."}},
-    {{"name": "First name N.", "text": "Different short review: 2 sentences."}},
-    {{"name": "First name N.", "text": "Different short review: 2 sentences."}}
-  ],
-  "product_specs": {{
+{mini_reviews}  "product_specs": {{
     "title": "{specs_title_format(context)}",
     "items": [
       {{"title": "Avantage 1 en EXACTEMENT 2 mots", "description": "Cet avantage expliqué en 1 phrase, avec <strong>mots importants</strong>"}},
@@ -174,11 +176,11 @@ Public : {plural_label}
 {SPEC_TITLES_RULE}{used_titles}
 
 CONTRAINTES :
-- Exactement 5 product_benefits, 3 mini_reviews, 4 product_specs.items
+- Exactement 5 product_benefits, {"" if not mini_reviews else "3 mini_reviews, "}4 product_specs.items
 - Les textes entre guillemets ci-dessus sont des consignes : remplace-les par de vrais textes, ne les recopie pas
 - {second_accordion_rule}
 - product_specs : des avantages différents de ceux de product_benefits
-- Les mini_reviews.text sont en texte simple (AUCUN HTML)
+{"- Les mini_reviews.text sont en texte simple (AUCUN HTML)" if mini_reviews else ""}
 - {lang_note}
 
 {final_check(context)}"""

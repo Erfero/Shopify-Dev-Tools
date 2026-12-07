@@ -61,11 +61,10 @@ def extract_theme(zip_file_path: Path) -> ThemeStructure:
 
     structure = ThemeStructure(session_id=session_id, extract_dir=theme_root)
 
-    # Try to detect theme name from the directory
-    if theme_root != extract_dir:
-        structure.theme_name = theme_root.name
-    else:
-        structure.theme_name = "Story Theme"
+    # Theme name as the theme declares it (config/settings_schema.json), else from the directory
+    structure.theme_name = _declared_name(theme_root) or (
+        theme_root.name if theme_root != extract_dir else "Story Theme"
+    )
 
     # Parse each editable JSON file, storing original format
     for rel_path in EDITABLE_JSON_FILES:
@@ -78,6 +77,16 @@ def extract_theme(zip_file_path: Path) -> ThemeStructure:
                 structure.templates_found.append(rel_path)
 
     return structure
+
+
+def _declared_name(theme_root: Path) -> str:
+    import json
+    try:
+        info = json.loads((theme_root / "config" / "settings_schema.json").read_text(encoding="utf-8-sig"))[0]
+        name, version = str(info.get("theme_name", "")).strip(), str(info.get("theme_version", "")).strip()
+    except (OSError, ValueError, IndexError, KeyError, AttributeError):
+        return ""
+    return f"{name} {version}".strip() if name else ""
 
 
 def load_editable_files(structure: ThemeStructure) -> None:

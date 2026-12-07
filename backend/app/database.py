@@ -172,6 +172,12 @@ CREATE TABLE IF NOT EXISTS password_resets (
     expires_at TEXT NOT NULL,
     created_at TEXT DEFAULT (datetime('now'))
 );
+
+CREATE TABLE IF NOT EXISTS translation_cache (
+    key         TEXT PRIMARY KEY,
+    translation TEXT NOT NULL,
+    created_at  TEXT DEFAULT (datetime('now'))
+);
 """
 
 _CREATE_TABLES_PG = """
@@ -251,6 +257,12 @@ CREATE TABLE IF NOT EXISTS password_resets (
     code       TEXT NOT NULL UNIQUE,
     expires_at TIMESTAMP NOT NULL,
     created_at TIMESTAMP DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS translation_cache (
+    key         TEXT PRIMARY KEY,
+    translation TEXT NOT NULL,
+    created_at  TIMESTAMP DEFAULT NOW()
 );
 
 CREATE TABLE IF NOT EXISTS activity_log (
@@ -1110,3 +1122,33 @@ async def get_activity_stats() -> dict:
         "reviews_by_language": reviews_by_language,
         "total": sum(by_action.values()),
     }
+
+
+# ── Translation cache (theme texts already checked for a language) ────────────
+
+async def get_cached_translations(keys: list[str]) -> dict[str, str]:
+    """{key: translation} for the keys already known."""
+    found: dict[str, str] = {}
+    for start in range(0, len(keys), 500):
+        chunk = keys[start:start + 500]
+        params = {f"k{i}": k for i, k in enumerate(chunk)}
+        placeholders = ", ".join(f":k{i}" for i in range(len(chunk)))
+        async with _engine.connect() as conn:
+            rows = await conn.execute(
+                text(f"SELECT key, translation FROM translation_cache WHERE key IN ({placeholders})"), params
+            )
+            found.update({row[0]: row[1] for row in rows})
+    return found
+
+
+async def save_cached_translations(items: dict[str, str]) -> None:
+    """Store {key: translation}; existing keys are kept."""
+    if not items:
+        return
+    conflict = "ON CONFLICT(key) DO NOTHING"
+    async with _engine.begin() as conn:
+        for key, translation in items.items():
+            await conn.execute(
+                text(f"INSERT INTO translation_cache (key, translation) VALUES (:key, :translation) {conflict}"),
+                {"key": key, "translation": translation},
+            )

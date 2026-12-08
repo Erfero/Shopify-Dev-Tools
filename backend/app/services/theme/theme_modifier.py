@@ -637,6 +637,27 @@ def default_cta(language: str) -> str:
     return _CTA.get(language[:2].lower(), _CTA["en"])
 
 
+# Title of the logo band of the product page ("Ils parlent de nous :")
+_MARQUEE_HEADINGS = {
+    "fr": "Ils parlent de nous :", "en": "They talk about us:",
+    "de": "Sie sprechen über uns:", "da": "De taler om os:", "sv": "De pratar om oss:",
+    "no": "De snakker om oss:", "fi": "He puhuvat meistä:", "es": "Hablan de nosotros:",
+    "pt": "Eles falam de nós:", "it": "Parlano di noi:", "nl": "Ze praten over ons:",
+    "pl": "Mówią o nas:", "ru": "Они говорят о нас:",
+}
+
+
+def marquee_heading(language: str, ai_ui: dict) -> str:
+    return _MARQUEE_HEADINGS.get(language[:2].lower()) or ai_ui.get("marquee_heading") or _MARQUEE_HEADINGS["en"]
+
+
+def review_headings(language: str, ai_ui: dict) -> tuple[str, str]:
+    """Titles of Story's two review sections: "Avis clients" and "Ils en parlent mieux que nous"."""
+    lang = language[:2].lower()
+    return (_REVIEWS_HEADING.get(lang) or ai_ui.get("reviews_heading") or _REVIEWS_HEADING["en"],
+            _REVIEWS_TWO_HEADING.get(lang) or ai_ui.get("reviews_two_heading") or _REVIEWS_TWO_HEADING["en"])
+
+
 # ── Navigation helpers (read-only on parsed data) ─────────────────────────────
 
 def _data(parsed_files: dict, rel_path: str) -> dict | None:
@@ -1551,13 +1572,7 @@ def _apply_product_page(ed: Path, pf: dict, pp: dict, hp: dict, language: str = 
                  _inline(benefits[i].get("text", "")))
 
     # J — Static section headings: marquee-logo, ugc (hardcoded multilingual)
-    _marquee_h = {
-        "fr": "Ils parlent de nous :", "en": "They talk about us:",
-        "de": "Sie sprechen über uns:", "da": "De taler om os:", "sv": "De pratar om oss:",
-        "no": "De snakker om oss:", "fi": "He puhuvat meistä:", "es": "Hablan de nosotros:",
-        "pt": "Eles falam de nós:", "it": "Parlano di noi:", "nl": "Ze praten over ons:",
-        "pl": "Mówią o nas:", "ru": "Они говорят о нас:",
-    }
+    _marquee_h = _MARQUEE_HEADINGS
     _ugc_h = {
         "fr": "Ils ont utilisé notre produit et sont satisfaits",
         "en": "They used our product and are satisfied",

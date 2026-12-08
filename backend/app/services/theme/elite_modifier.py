@@ -1,7 +1,7 @@
 """Puts the generated texts into an Elite theme rebuilt by elite_structure.
 
-Same content as for the Story theme (see theme_modifier), written into the matching Elite sections.
-Texts only: Elite's design settings are never changed.
+Same content as for the Story theme (see theme_modifier), written into the matching Elite sections,
+with Story's own fixed texts where Story has them. The layout comes from elite_structure.
 """
 import logging
 import re
@@ -11,23 +11,30 @@ from app.prompts.global_texts import product_tagline, recommendation_banner
 from app.services.theme.elite_structure import FAQ_QUESTIONS
 from app.services.theme.theme_modifier import (
     _accordion_headings, _apply_colors, _distinct_advantages, _inline, _sanitize_richtext, _switch_locale_files,
-    default_cta, delivery_accordion, delivery_steps, newsletter_heading, tracking_texts,
+    default_cta, delivery_accordion, delivery_steps, marquee_heading, newsletter_heading, review_headings,
+    tracking_texts,
 )
 from app.services.theme.theme_parser import EDITABLE_JSON_FILES, ThemeStructure, load_editable_files
 from app.utils.json_handler import write_theme_json
 
 logger = logging.getLogger(__name__)
 
-# Fixed texts of Elite sections that have no Story equivalent. French and English are written here;
-# the language check of the generation translates the English ones into every other language.
+# Fixed texts, most of them Story's own. French and English are written here; the language check of
+# the generation translates the English ones into every other language.
 _FIXED = {
     "others": ("Les autres", "Others"),
     "delivery_estimate": ("Estimation de livraison", "Delivery estimate"),
-    "faq_contact": ("Une autre question ? Écrivez-nous à {email}.", "Another question? Write to us at {email}."),
+    # Story's newsletter text and its two footer menus
     "newsletter_text": (
-        "<p>Recevez nos offres et nos nouveautés en avant-première.</p>",
-        "<p>Get our offers and our new products first.</p>",
+        "<p>Abonnez vous à notre newsletter et recevez <strong>-10% de réduction</strong> sur votre prochaine commande.</p>",
+        "<p>Subscribe to our newsletter and get <strong>10% off</strong> your next order.</p>",
     ),
+    "menu_1": ("INFORMATIONS IMPORTANTES", "IMPORTANT INFORMATION"),
+    "menu_2": ("INFORMATIONS LÉGALES", "LEGAL INFORMATION"),
+    # Story's countdown under the delivery estimate, and its guarantees under the accordions
+    "timer": ("Commandez maintenant pour ne pas manquer l'offre", "Order now so you don't miss the offer"),
+    "guarantee_1": ("Satisfaction garantie", "Satisfaction guaranteed"),
+    "guarantee_2": ("Retours faciles", "Easy returns"),
     "contact_heading": ("<p>Contactez-nous</p>", "<p>Contact us</p>"),
     "contact_text": (
         "<p>Une question sur votre commande ? Écrivez-nous : l'équipe {store} vous répond rapidement.</p>",
@@ -39,11 +46,16 @@ _FIXED = {
     "buyers_count": ("et 5 164 autres personnes", "and 5,164 other people"),
     "buyers_text": ("nous ont fait confiance", "trust us"),
 }
-_TRUST_BADGES = {
-    "fr": [("Livraison suivie", "En {delay}"), ("Paiement sécurisé", "Vos données sont protégées"),
-           ("Retours faciles", "Sous {days} jours"), ("Service client", "Nous vous répondons vite")],
-    "en": [("Tracked delivery", "In {delay}"), ("Secure payment", "Your data is protected"),
-           ("Easy returns", "Within {days} days"), ("Customer service", "We answer you quickly")],
+# Story's 4 guarantees above the footer (title, text), with the seller's return days
+_GUARANTEES = {
+    "fr": [("Livraison Gratuite", "Aujourd'hui seulement, nous offrons la livraison gratuite pour tous les achats."),
+           ("Paiement 100% Sécurisé", "Chez {store}, nous utilisons les meilleurs outils dans ce domaine."),
+           ("Satisfait ou Remboursé {days} jours", "Chez {store}, nous garantissons la satisfaction du client."),
+           ("SAV professionnel", "Nous sommes disponibles sur notre chat en direct 24/7.")],
+    "en": [("Free Shipping", "Today only, we offer free shipping on all orders."),
+           ("100% Secure Payment", "At {store}, we use the best tools in this field."),
+           ("Satisfied or Refunded {days} days", "At {store}, we guarantee customer satisfaction."),
+           ("Professional support", "We are available on our live chat 24/7.")],
 }
 
 
@@ -146,7 +158,7 @@ def _write_comparison(page: _Page, section: dict | None, comparison: dict, store
     if not section or not comparison:
         return
     page.set(section, "heading", _plain(comparison.get("title")))
-    page.set(section, "subheading", _plain(comparison.get("description")))
+    page.set(section, "subheading", "")  # Story's comparison has no subtitle
     page.set(section, "col1_name", store_name)
     page.set(section, "col2_name", _fixed("others", language))
     page.set(section, "col3_name", "")
@@ -169,12 +181,12 @@ def _write_specs(page: _Page, section: dict | None, specs: dict) -> None:
         page.set(block, "text", _paragraph(_inline(item.get("description", ""))))
 
 
-def _write_faq(page: _Page, section: dict | None, faq: dict, store_email: str, language: str) -> None:
-    """faq-section ← the 5 questions, in one category (no tabs)."""
+def _write_faq(page: _Page, section: dict | None, faq: dict) -> None:
+    """faq-section ← the 5 questions, in one category (no tabs). No subtitle, as in Story."""
     if not section or not faq:
         return
     page.set(section, "heading", _plain(faq.get("title")))
-    page.set(section, "subheading", _fixed("faq_contact", language, email=store_email) if store_email else "")
+    page.set(section, "subheading", "")
     for block in _blocks(section, "category")[:1]:
         page.set(block, "name", _plain(faq.get("title")))
     for block, item in zip(_blocks(section, "question"), faq.get("items", [])[:FAQ_QUESTIONS]):
@@ -182,9 +194,21 @@ def _write_faq(page: _Page, section: dict | None, faq: dict, store_email: str, l
         page.set(block, "answer", _paragraph(item.get("answer")))
 
 
+def _write_logos(page: _Page, section: dict | None, label: str) -> None:
+    """logo-marquee: Story's title ("Ils parlent de nous :" on the product page, none on the home page)."""
+    page.set(section, "label", label)
+
+
+def _write_review_heading(page: _Page, section: dict | None, heading: str) -> None:
+    """Review sections (off until the store has its own reviews): Story's title, no demo subtitle."""
+    page.set(section, "heading", heading)
+    if section and section.get("type") == "reviews-slider":
+        page.set(section, "subheading", "")
+
+
 # ── Pages ──────────────────────────────────────────────────────────────────────
 
-def _home(page: _Page, hp: dict, faq: dict, store_name: str, store_email: str, language: str) -> None:
+def _home(page: _Page, hp: dict, faq: dict, store_name: str, language: str, ai_ui: dict) -> None:
     cta = _plain(hp.get("cta_button_text")) or default_cta(language)
 
     hero = page.section("hero", "slideshow")
@@ -192,6 +216,11 @@ def _home(page: _Page, hp: dict, faq: dict, store_name: str, store_email: str, l
         page.set(slide, "heading", _plain(hp.get("slogan")))
         page.set(slide, "subheading", "")
         page.set(slide, "button_label", cta)
+
+    _write_logos(page, page.section("logos", "logo-marquee"), "")
+    reviews_title, reviews_two_title = review_headings(language, ai_ui)
+    _write_review_heading(page, page.section("photo-reviews", "reviews-slider"), reviews_title)
+    _write_review_heading(page, page.section("reviews", "reviews"), reviews_two_title)
 
     welcome = page.section("welcome", "rich-text")
     if hp.get("welcome"):
@@ -209,7 +238,7 @@ def _home(page: _Page, hp: dict, faq: dict, store_name: str, store_email: str, l
         _write_advantage(page, section, adv, cta)
     _write_comparison(page, page.section("comparison", "comparaison-table"), hp.get("comparison", {}), store_name, language)
     _write_specs(page, page.section("specifications", "Specifications-custom"), hp.get("specs", {}))
-    _write_faq(page, page.section("faq", "faq-section"), faq, store_email, language)
+    _write_faq(page, page.section("faq", "faq-section"), faq)
 
 
 def _shipping_days(delay: str) -> int | None:
@@ -220,11 +249,17 @@ def _shipping_days(delay: str) -> int | None:
     return max(1, min(21, max(numbers) - 1))
 
 
-def _product(page: _Page, pp: dict, hp: dict, faq: dict, ai_ui: dict, store_name: str, store_email: str,
+def _product(page: _Page, pp: dict, hp: dict, faq: dict, ai_ui: dict, store_name: str,
              language: str, delivery_delay: str, return_days: str, product_name: str) -> None:
     cta = _plain(hp.get("cta_button_text")) or default_cta(language)
     main = page.section("main", "main-product")
     if main:
+        for block in _blocks(main, "countdown_timer")[:1]:
+            page.set(block, "title", _fixed("timer", language))
+        for block in _blocks(main, "icon-with-text")[:1]:
+            page.set(block, "heading_1", _fixed("guarantee_1", language))
+            page.set(block, "heading_2", _fixed("guarantee_2", language))
+            page.set(block, "heading_3", "")
         for block in _blocks(main, "text")[:1]:
             page.set(block, "text", _plain(pp.get("tagline")) or product_tagline(language, ai_ui) or product_tagline("en"))
         for block in _blocks(main, "buyers_chip")[:1]:
@@ -265,8 +300,12 @@ def _product(page: _Page, pp: dict, hp: dict, faq: dict, ai_ui: dict, store_name
     for section, adv in zip(slots, ideas):
         _write_advantage(page, section, adv, cta)
 
+    _write_logos(page, page.section("logos", "logo-marquee"), marquee_heading(language, ai_ui))
+
     videos = page.section("videos", "ugc-videos")
     if videos:
+        page.set(videos, "label", "")  # Story: the title only
+        page.set(videos, "subheading", "")
         page.set(videos, "heading", _plain(pp.get("ugc_heading")) or None)
         for block in _blocks(videos, "video"):
             page.set(block, "product_name", product_name)
@@ -274,7 +313,8 @@ def _product(page: _Page, pp: dict, hp: dict, faq: dict, ai_ui: dict, store_name
     _write_comparison(page, page.section("comparison", "comparaison-table"), hp.get("comparison", {}), store_name, language)
     _write_specs(page, page.section("specifications", "Specifications-custom"), pp.get("product_specs") or hp.get("specs", {}))
     _write_benefits(page, page.section("benefits", "icon-benefits"), hp.get("benefits", []))
-    _write_faq(page, page.section("faq", "faq-section"), faq, store_email, language)
+    _write_review_heading(page, page.section("reviews", "reviews-slider"), review_headings(language, ai_ui)[0])
+    _write_faq(page, page.section("faq", "faq-section"), faq)
 
 
 def _header(page: _Page, gt: dict, language: str, ai_ui: dict) -> None:
@@ -284,7 +324,7 @@ def _header(page: _Page, gt: dict, language: str, ai_ui: dict) -> None:
         page.set(block, "title", banner)
 
 
-def _footer(page: _Page, gt: dict, store_name: str, language: str, delay: str, return_days: str) -> None:
+def _footer(page: _Page, gt: dict, store_name: str, language: str, return_days: str) -> None:
     footer_texts = gt.get("footer") or {}
     footer = page.first("footer")
     if footer:
@@ -296,19 +336,22 @@ def _footer(page: _Page, gt: dict, store_name: str, language: str, delay: str, r
         for block in _blocks(footer, "email_signup")[:1]:
             page.set(block, "heading", newsletter_heading(language, store_name, footer_texts))
             page.set(block, "subtext", _paragraph(footer_texts.get("newsletter_text")) or _fixed("newsletter_text", language))
-        for block, heading in zip(_blocks(footer, "link_list"), footer_texts.get("link_list_headings") or []):
-            page.set(block, "heading", _plain(heading))
+        ai_menus = [_plain(h) for h in footer_texts.get("link_list_headings") or []]
+        for i, block in enumerate(_blocks(footer, "link_list")):
+            fixed_menu = _fixed(f"menu_{i + 1}", language) if f"menu_{i + 1}" in _FIXED else None
+            page.set(block, "heading", (ai_menus[i] if i < len(ai_menus) and ai_menus[i] else None) or fixed_menu)
 
-    badges = page.first("trust-barr")
+    # Story's 4 guarantees above the footer
+    guarantees = page.section("footer-guarantees", "icon-benefits")
     ai_badges = [b for b in footer_texts.get("trust_badges") or [] if _plain(b.get("heading"))]
-    fixed = _TRUST_BADGES["fr" if language[:2].lower() == "fr" else "en"]
-    for i, block in enumerate(_blocks(badges, "badge")[:4]):
+    fixed = _GUARANTEES["fr" if language[:2].lower() == "fr" else "en"]
+    for i, block in enumerate(_blocks(guarantees, "benefit")[:4]):
         if i < len(ai_badges):
-            title, subtitle = _plain(ai_badges[i].get("heading")), _plain(ai_badges[i].get("description"))
+            title, text = _plain(ai_badges[i].get("heading")), _plain(ai_badges[i].get("description"))
         else:
-            title, subtitle = fixed[i][0], fixed[i][1].format(delay=delay or "3-5", days=return_days or "30")
+            title, text = (part.format(store=store_name or "", days=return_days or "30") for part in fixed[i])
         page.set(block, "title", title)
-        page.set(block, "subtitle", subtitle)
+        page.set(block, "description", text)
 
 
 def _story(page: _Page, story: dict) -> None:
@@ -376,13 +419,13 @@ def apply_elite_texts(
 
     pages = {rel: _Page(structure, rel) for rel in EDITABLE_JSON_FILES}
     if hp:
-        _home(pages["templates/index.json"], hp, faq, store_name, store_email, language)
+        _home(pages["templates/index.json"], hp, faq, store_name, language, ai_ui)
     if pp or hp:
-        _product(pages["templates/product.json"], pp, hp, faq, ai_ui, store_name, store_email, language,
+        _product(pages["templates/product.json"], pp, hp, faq, ai_ui, store_name, language,
                  delivery_delay, return_policy_days, product_name)
     if gt:
         _header(pages["sections/header-group.json"], gt, language, ai_ui)
-        _footer(pages["sections/footer-group.json"], gt, store_name, language, delivery_delay, return_policy_days)
+        _footer(pages["sections/footer-group.json"], gt, store_name, language, return_policy_days)
     _story(pages["templates/page.story.json"], all_results.get("story_page") or {})
     _tracking(pages["templates/page.tracking.json"], language, ai_ui)
     _contact(pages["templates/page.contact.json"], store_name, language)

@@ -562,12 +562,19 @@ function NuancierEditor({
   onChange,
   onAdd,
   onDelete,
+  fixed = false,
+  labels = {},
 }: {
   colorSchemes: Record<string, { settings?: Record<string, string> }>;
   onChange: (schemeKey: string, field: string, value: string) => void;
   onAdd: (key: string) => void;
   onDelete: (key: string) => void;
+  /** The theme has a set palette (Elite): no palette can be added or removed. */
+  fixed?: boolean;
+  /** Theme-specific field names, and extra fields the theme has. */
+  labels?: Record<string, string>;
 }) {
+  const fields = [...EDITABLE_FIELDS, ...Object.keys(labels).filter((f) => !EDITABLE_FIELDS.includes(f))];
   const [activeKey, setActiveKey] = useState<string | null>(null);
   const [showAddForm, setShowAddForm] = useState(false);
   const [newName, setNewName] = useState("");
@@ -634,7 +641,7 @@ function NuancierEditor({
         })}
 
         {/* ── Add card ── */}
-        <div
+        {!fixed && <div
           role="button"
           tabIndex={0}
           onClick={() => { setShowAddForm(true); setActiveKey(null); }}
@@ -643,7 +650,7 @@ function NuancierEditor({
         >
           <p className="text-2xl leading-none text-blue-400">+</p>
           <p className="text-[9px] font-semibold uppercase tracking-wide text-blue-500 mt-2.5">Ajouter</p>
-        </div>
+        </div>}
       </div>
 
       {/* ── Selected scheme editor ── */}
@@ -654,7 +661,7 @@ function NuancierEditor({
               Nuance {entries.findIndex(([k]) => k === activeKey) + 1}
               <span className="ml-1.5 font-normal normal-case opacity-50">({activeKey})</span>
             </p>
-            <button
+            {!fixed && <button
               type="button"
               onClick={() => { onDelete(activeKey); setActiveKey(null); }}
               className="flex items-center gap-1 text-xs text-muted-foreground hover:text-destructive transition-colors"
@@ -663,10 +670,10 @@ function NuancierEditor({
                 <polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/>
               </svg>
               Supprimer
-            </button>
+            </button>}
           </div>
           <div className="space-y-2">
-            {EDITABLE_FIELDS.map((field) => {
+            {fields.map((field) => {
               const val = colorSchemes[activeKey]?.settings?.[field] || "#000000";
               return (
                 <div key={field} className="flex items-center gap-2">
@@ -682,7 +689,7 @@ function NuancierEditor({
                     placeholder="#000000"
                     maxLength={7}
                   />
-                  <span className="text-xs text-muted-foreground">{FIELD_LABELS[field] || field}</span>
+                  <span className="text-xs text-muted-foreground">{labels[field] || FIELD_LABELS[field] || field}</span>
                 </div>
               );
             })}
@@ -853,6 +860,10 @@ export function GeneratedDataEditor({
               <ColorSearch />
               <NuancierEditor
                 colorSchemes={colorSchemes}
+                // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                fixed={!!(editData.colors as any)?.fixed}
+                // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                labels={((editData.colors as any)?.labels || {}) as Record<string, string>}
                 onChange={(schemeKey, field, value) =>
                   update(["colors", "color_schemes", schemeKey, "settings", field], value)
                 }

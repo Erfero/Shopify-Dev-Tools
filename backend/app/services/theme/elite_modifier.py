@@ -117,6 +117,59 @@ def _blocks(section: dict | None, block_type: str) -> list[dict]:
     return [blocks[b] for b in section.get("block_order") or list(blocks) if blocks.get(b, {}).get("type") == block_type]
 
 
+# ── Colours ────────────────────────────────────────────────────────────────────
+# Elite has no colour schemes like Story: seven plain colours. The colour editor shows
+# them as one palette, with the editor's field names on the left.
+ELITE_COLORS = {
+    "background": "colors_background_1",
+    "background_secondary": "colors_background_2",
+    "text": "colors_text",
+    "text_secondary": "colors_outline_button_labels",
+    "accent-1": "colors_accent_1",
+    "accent-2": "colors_accent_2",
+    "button_label": "colors_solid_button_labels",
+}
+_ELITE_COLOR_LABELS = {"text_secondary": "Texte des boutons à contour", "button_label": "Texte des boutons pleins"}
+_HEX = re.compile(r"#(?:[0-9A-Fa-f]{3}|[0-9A-Fa-f]{6})")
+
+
+def elite_colors(current: dict) -> dict | None:
+    """Elite's colours in the colour editor's format, or None when the theme has none of them."""
+    if not isinstance(current.get("colors_text"), str):
+        return None
+    settings = {field: current[key] for field, key in ELITE_COLORS.items() if isinstance(current.get(key), str)}
+    return {"color_schemes": {"elite": {"settings": settings}}, "fixed": True, "labels": dict(_ELITE_COLOR_LABELS)}
+
+
+def _apply_elite_colors(ed: Path, pf: dict, colors: dict) -> bool:
+    """Write the edited palette back into Elite's seven colours."""
+    rel = "config/settings_data.json"
+    entry = pf.get(rel)
+    schemes = colors.get("color_schemes") or {}
+    if not entry or not schemes:
+        return False
+    data, comment, is_compact = entry
+    cur = data.get("current") or {}
+    if not isinstance(cur.get("colors_text"), str):
+        return False
+    user = (schemes.get("elite") or next(iter(schemes.values())) or {}).get("settings") or {}
+    modified = False
+    for field, key in ELITE_COLORS.items():
+        value = user.get(field)
+        if key not in cur or not isinstance(value, str) or not _HEX.fullmatch(value) or value == cur[key]:
+            continue
+        if key == "colors_accent_1":  # the checkout follows the main accent when it used it
+            for checkout in ("checkout_accent_color", "checkout_button_color"):
+                if str(cur.get(checkout, "")).lower() == str(cur[key]).lower():
+                    cur[checkout] = value
+        cur[key] = value
+        modified = True
+    if modified:
+        write_theme_json(ed / rel, data, comment, is_compact)
+        pf[rel] = (data, comment, is_compact)
+    return modified
+
+
 # ── Shared sections (home page and product page) ──────────────────────────────
 
 def _write_advantage(page: _Page, section: dict | None, adv: dict, cta: str) -> None:
@@ -407,7 +460,9 @@ def apply_elite_texts(
     """Write the generated texts into an Elite theme. Returns the modified files."""
     ed: Path = structure.extract_dir
     modified: set[str] = set()
-    if "colors" in all_results and _apply_colors(ed, structure.parsed_files, all_results["colors"]):
+    colors = all_results.get("colors")
+    if isinstance(colors, dict) and (_apply_elite_colors(ed, structure.parsed_files, colors)
+                                     or _apply_colors(ed, structure.parsed_files, colors)):
         modified.add("config/settings_data.json")
     load_editable_files(structure)
 

@@ -213,8 +213,17 @@ export async function downloadTheme(sessionId: string): Promise<void> {
   const res = await apiFetch(`${API_BASE}/api/theme/download/${sessionId}`);
   if (!res.ok) throw new Error("Erreur lors du téléchargement du thème.");
   const disposition = res.headers.get("Content-Disposition") ?? "";
-  const match = disposition.match(/filename[^;=\n]*=["']?([^"';\n]+)["']?/);
-  const filename = match?.[1]?.trim() ?? "Theme_Story.zip";
+  // A store name with accents (Les P'tits Évadés) comes as filename*=utf-8''Theme_Story_Les_P_tits_%C3%89vad%C3%A9s.zip
+  const encoded = disposition.match(/filename\*\s*=\s*[\w-]+'[^']*'([^;\n]+)/i);
+  const plain = disposition.match(/filename\s*=\s*"?([^";\n]+)"?/i);
+  let filename = plain?.[1]?.trim() || "Theme_Story.zip";
+  if (encoded) {
+    try {
+      filename = decodeURIComponent(encoded[1].trim());
+    } catch {
+      // keep the plain name
+    }
+  }
   const blob = await res.blob();
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");

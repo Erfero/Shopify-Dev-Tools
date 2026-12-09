@@ -32,7 +32,7 @@ from app.services.theme.theme_parser import extract_theme, cleanup_session, load
 from app.services.theme.text_mapper import extract_text_slots
 from app.services.theme.ai_generator import generate_all_texts, generate_single_section, spec_titles
 from app.services.theme.mock_generator import generate_mock_texts
-from app.services.theme.elite_modifier import elite_colors
+from app.services.theme.elite_modifier import elite_colors, review_authors
 from app.services.theme.elite_structure import is_elite
 from app.services.theme.theme_modifier import apply_generated_texts, prepare_theme_structure
 from app.services.theme.theme_translator import apply_translations, find_theme_translations, localize_delay
@@ -547,7 +547,7 @@ async def generate_theme(
                         store_email=store_email, product_name=(parsed_product_names or [""])[0],
                     ),
                     language,
-                    [store_name, *parsed_product_names],
+                    [store_name, *parsed_product_names, *review_authors(all_results, language)],
                 )
                 step = _language_step("done", len(session["translations"]), left)
             except Exception as e:

@@ -17,7 +17,7 @@ Each theme keeps what is its own: Elite's colours, its card styles, its footer s
     image-with-text                    image-with-text-custom
     comparaison-list                   comparaison-table
     specs                              Specifications-custom
-    reviews / reviews-two              reviews-slider / reviews (disabled, empty)
+    reviews / reviews-two              reviews-slider / reviews (example reviews, see elite_modifier)
     collapsible-content (FAQ)          faq-section
     main-product                       main-product (blocks in Story's order, see _shape_main_product)
     image-before-after                 comparison-slider
@@ -27,8 +27,8 @@ Each theme keeps what is its own: Elite's colours, its card styles, its footer s
     Footer: Story's 4 guarantees (icons) → icon-benefits above the footer; logo, brand text,
     newsletter and two menus in the footer. Pages: page.story → timeline, page.tracking → track-order.
 
-Review sections are kept in place, with Story's layout, but disabled and empty: they are for the
-store's real reviews.
+Review sections are built with Story's layout, empty and off; elite_modifier fills them with the
+generated example reviews (Story's numbers, marked as examples) and switches them on.
 """
 import copy
 import json
@@ -325,12 +325,12 @@ def _story_layout(elite_type: str, story: dict) -> tuple[dict, dict[str, dict]]:
     if elite_type == "comparison-slider":
         return ({"layout": "slider_first" if s.get("layout") == "image_first" else "slider_second",
                  "heading_size": _HEADING_SIZES.get(heading.get("heading_style"), "h2"), **pad}, {})
-    if elite_type == "reviews-slider":
-        return ({"enable_rating": s.get("enable_rating"), "desktop_alignment": "center",
+    if elite_type == "reviews-slider":  # Story has no "write a review" button
+        return ({"enable_rating": s.get("enable_rating"), "desktop_alignment": "center", "enable_write_review": False,
                  "heading_style": "style-1" if s.get("heading_style") == "1" else "style-2", **pad}, {})
     if elite_type == "reviews":
-        # no rating or review count until the store has its own reviews
-        return {**_title(), "show_rating_summary": False, **pad}, {}
+        # no invented rating or review count, no "see all" button (Story has none)
+        return {**_title(), "show_rating_summary": False, "button_text": "", **pad}, {}
     if elite_type == "main-product":
         return ({"media_size": s.get("product_style"), "image_zoom": "lightbox" if s.get("enable_zoom") else "none", **pad},
                 {"countdown_timer": STORY_TIMER, "text": {"text_style": "body"},
@@ -375,7 +375,7 @@ def _shape(ed: Path, section_id: str, section: dict, story: dict | None) -> dict
         if stype == "faq-section":
             shaped = _exactly(blocks, "category", 1, preset_blocks) + shaped
     elif stype in REVIEW_SECTIONS:
-        shaped = []  # for the store's real reviews
+        shaped = []  # filled with the example reviews by elite_modifier
     elif stype == "main-product":
         section = _shape_main_product(ed, section, story)
         _apply_layout(ed, section, story)
@@ -395,8 +395,8 @@ def _shape_main_product(ed: Path, section: dict, story: dict | None) -> dict:
     """Elite's product blocks in Story's order.
 
     Story → Elite: Trustpilot line → trustpilot_chip, title, price, social proof → buyers_chip,
-    benefits → emoji_benefits, variant picker, buy buttons, 3 mini reviews → reviews (off: real
-    reviews only), tagline → text, delivery estimation → delivery_timeline, timer → countdown_timer,
+    benefits → emoji_benefits, variant picker, buy buttons, 3 mini reviews → reviews (off until
+    elite_modifier writes them), tagline → text, delivery estimation → delivery_timeline, timer → countdown_timer,
     accordions → product_accordion, guarantees → icon-with-text.
     Elite blocks that Story does not have (stock, payment icons, bundles...) are kept, switched off,
     after Story's blocks.
@@ -427,7 +427,7 @@ def _shape_main_product(ed: Path, section: dict, story: dict | None) -> dict:
             blocks[block_id] = {"type": elite_type, "settings": {}}
         blocks[block_id].pop("disabled", None)
         if elite_type == "reviews":
-            blocks[block_id]["disabled"] = True  # mini reviews: for the store's real reviews
+            blocks[block_id]["disabled"] = True  # on once elite_modifier writes the mini reviews
         story_order.append(block_id)
 
     if not story_order:  # no Story template: Elite's own blocks, as they are

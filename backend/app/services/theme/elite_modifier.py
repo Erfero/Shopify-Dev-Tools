@@ -253,10 +253,97 @@ def _write_logos(page: _Page, section: dict | None, label: str) -> None:
 
 
 def _write_review_heading(page: _Page, section: dict | None, heading: str) -> None:
-    """Review sections (off until the store has its own reviews): Story's title, no demo subtitle."""
+    """Review sections: Story's title, no demo subtitle."""
     page.set(section, "heading", heading)
     if section and section.get("type") == "reviews-slider":
         page.set(section, "subheading", "")
+
+
+# ── Example reviews ────────────────────────────────────────────────────────────
+# The generated reviews are examples that show the store what its review sections look like.
+# Each name carries the word "example" and no review is marked as verified, so that a shopper
+# never takes them for real customers' reviews.
+_EXAMPLE = {"fr": "exemple", "en": "example", "de": "Beispiel", "da": "eksempel", "sv": "exempel",
+            "no": "eksempel", "fi": "esimerkki", "es": "ejemplo", "pt": "exemplo", "it": "esempio",
+            "nl": "voorbeeld", "pl": "przykład", "ru": "пример"}
+# Story's numbers of review cards: home "reviews" 30, home "reviews-two" 80, product "reviews" 100
+# (Story's product section shows its first 20 reviews twice: 20 photo cards + 80 text cards).
+HOME_SLIDER_REVIEWS, HOME_REVIEWS, PRODUCT_REVIEWS, PRODUCT_REPEATED = 30, 80, 80, 20
+
+
+def _example_reviews(reviews, language: str) -> list[dict]:
+    mark = _EXAMPLE.get(language[:2].lower(), "example")
+    out = []
+    for review in reviews if isinstance(reviews, list) else []:
+        if not isinstance(review, dict) or not _plain(review.get("text")):
+            continue
+        name = _plain(review.get("name"))
+        try:
+            stars = min(5, max(1, round(float(review.get("rating") or 5))))
+        except (TypeError, ValueError):
+            stars = 5
+        out.append({"author": f"{name} ({mark})" if name else f"({mark})", "stars": stars,
+                    "title": _plain(review.get("title")), "text": _plain(review.get("text"))})
+    return out
+
+
+def review_authors(all_results: dict, language: str) -> list[str]:
+    """The reviewers' names as written in the theme: names, never translated by the language check."""
+    reviews = (all_results.get("reviews") or {}).get("reviews")
+    minis = (all_results.get("product_page") or {}).get("mini_reviews")
+    items = [*(reviews if isinstance(reviews, list) else []), *(minis if isinstance(minis, list) else [])]
+    names = [_plain(r.get("name")) for r in items if isinstance(r, dict) and r.get("name")]
+    return list(dict.fromkeys([*names, *(r["author"] for r in _example_reviews(items, language))]))
+
+
+def _write_reviews(page: _Page, section_id: str, section: dict | None, reviews: list[dict]) -> None:
+    """One card per review, switched on; without reviews the section stays empty and off."""
+    if section is None:
+        return
+    slider = section.get("type") == "reviews-slider"
+    blocks, order = {}, []
+    for i, review in enumerate(reviews, 1):
+        if slider:
+            block = {"type": "text", "settings": {"rating": review["stars"], "author": review["author"], "verified": False,
+                                                  "title": review["title"], "text": _paragraph(review["text"])}}
+        else:
+            block = {"type": "review", "settings": {"stars": review["stars"], "heading": review["title"], "text": review["text"],
+                                                    "author": review["author"], "date": "", "verified": False}}
+        blocks[f"{section_id}-review-{i}"] = block
+        order.append(f"{section_id}-review-{i}")
+    if section.get("blocks") != blocks or section.get("block_order") != order:
+        section["blocks"], section["block_order"] = blocks, order
+        page.changed = True
+    if bool(section.get("disabled")) != (not blocks):
+        if blocks:
+            section.pop("disabled", None)
+        else:
+            section["disabled"] = True
+        page.changed = True
+
+
+def _write_mini_reviews(page: _Page, section: dict | None, minis, language: str) -> None:
+    """The 3 short reviews under the buy button (Story's "review" block)."""
+    for block in _blocks(section, "reviews")[:1]:
+        items = _example_reviews(minis, language)[:3]
+        for i in range(1, 4):
+            item = items[i - 1] if i <= len(items) else None
+            page.set(block, f"author_{i}", item["author"] if item else "")
+            page.set(block, f"text_{i}", _paragraph(item["text"]) if item else "")
+        if bool(block.get("disabled")) != (not items):
+            if items:
+                block.pop("disabled", None)
+            else:
+                block["disabled"] = True
+            page.changed = True
+
+
+def _all_reviews(home: _Page, product: _Page, reviews: list[dict], minis, language: str) -> None:
+    _write_reviews(home, "photo-reviews", home.section("photo-reviews", "reviews-slider"), reviews[:HOME_SLIDER_REVIEWS])
+    _write_reviews(home, "reviews", home.section("reviews", "reviews"), reviews[:HOME_REVIEWS])
+    _write_reviews(product, "reviews", product.section("reviews", "reviews-slider"),
+                   reviews[:PRODUCT_REVIEWS] + reviews[:PRODUCT_REPEATED])
+    _write_mini_reviews(product, product.first("main-product"), minis, language)
 
 
 # ── Pages ──────────────────────────────────────────────────────────────────────
@@ -481,6 +568,9 @@ def apply_elite_texts(
     if gt:
         _header(pages["sections/header-group.json"], gt, language, ai_ui)
         _footer(pages["sections/footer-group.json"], gt, store_name, language, return_policy_days)
+    _all_reviews(pages["templates/index.json"], pages["templates/product.json"],
+                 _example_reviews((all_results.get("reviews") or {}).get("reviews"), language),
+                 pp.get("mini_reviews"), language)
     _story(pages["templates/page.story.json"], all_results.get("story_page") or {})
     _tracking(pages["templates/page.tracking.json"], language, ai_ui)
     _contact(pages["templates/page.contact.json"], store_name, language)

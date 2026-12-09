@@ -348,11 +348,6 @@ async def generate_all_texts(
 
     for step_id, _step_label, prompt_builder in GENERATION_STEPS:
         yield (step_id, "generating", None)
-        if step_id == "reviews" and theme_family == "elite":
-            # Elite's review sections are left for the store's real reviews
-            yield (step_id, "done", None)
-            continue
-
         try:
             result = await _generate_step(step_id, prompt_builder, context, image_paths)
             all_results[step_id] = result
@@ -418,10 +413,6 @@ async def generate_single_section(
     }
 
     yield (step_id, "generating", None)
-    if step_id == "reviews" and theme_family == "elite":
-        yield (step_id, "done", None)  # Elite's review sections are left for the store's real reviews
-        return
-
     try:
         if how_to is None:  # theme generated before this setting existed
             how_to = await needs_how_to(context, image_paths)

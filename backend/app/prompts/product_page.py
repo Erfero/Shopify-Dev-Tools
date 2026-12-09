@@ -104,8 +104,7 @@ def build_product_page_prompt(context: dict) -> tuple[str, str]:
         )
         ugc_example = "Regardez comme il est beau"
 
-    # Elite: the product page review block is left for real reviews
-    mini_reviews = "" if context.get("theme_family") == "elite" else f'''  "mini_reviews": [
+    mini_reviews = f'''  "mini_reviews": [
     {{"name": "First name N. (consistent with {gender} audience)", "text": "Short review: 2 simple sentences, no HTML."}},
     {{"name": "First name N.", "text": "Different short review: 2 sentences."}},
     {{"name": "First name N.", "text": "Different short review: 2 sentences."}}

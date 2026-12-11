@@ -1,3 +1,4 @@
+from app.services.theme.elite_code import BENEFIT_ICONS
 from app.prompts.copy_style import (
     SPEC_TITLES_RULE, build_product_context, explains_usage, final_check, image_note, language_rules,
     specs_title_format, style_guide,
@@ -66,6 +67,7 @@ _GENDER_LABELS = {
 
 def build_product_page_prompt(context: dict) -> tuple[str, str]:
     """Prompt page produit — schéma identique à mock_generator.py / theme_modifier.py."""
+    icon_names = ", ".join(BENEFIT_ICONS)  # the benefits' icons of Elite's product page
 
     lang = context.get("language", "fr")
     lang2 = lang.lower()[:2]
@@ -142,11 +144,11 @@ Public : {plural_label}
 
 {{
   "product_benefits": [
-    {{"short_title": "Angle marketing principal, dit simplement (3 à 8 mots)", "description": "Ce que le client y gagne (1 phrase)"}},
-    {{"short_title": "Le problème qui disparaît (3 à 8 mots)", "description": "1 phrase"}},
-    {{"short_title": "{third_benefit}", "description": "1 phrase"}},
-    {{"short_title": "Une caractéristique et son avantage (3 à 8 mots)", "description": "1 phrase"}},
-    {{"short_title": "Ce qui change dans la journée du client (3 à 8 mots)", "description": "1 phrase"}}
+    {{"short_title": "Angle marketing principal, dit simplement (3 à 8 mots)", "description": "Ce que le client y gagne (1 phrase)", "icon": "nom d'icône"}},
+    {{"short_title": "Le problème qui disparaît (3 à 8 mots)", "description": "1 phrase", "icon": "nom d'icône"}},
+    {{"short_title": "{third_benefit}", "description": "1 phrase", "icon": "nom d'icône"}},
+    {{"short_title": "Une caractéristique et son avantage (3 à 8 mots)", "description": "1 phrase", "icon": "nom d'icône"}},
+    {{"short_title": "Ce qui change dans la journée du client (3 à 8 mots)", "description": "1 phrase", "icon": "nom d'icône"}}
   ],
   "product_description": {{
     "heading": "Titre simple (texte simple)",
@@ -179,6 +181,7 @@ CONTRAINTES :
 - Les textes entre guillemets ci-dessus sont des consignes : remplace-les par de vrais textes, ne les recopie pas
 - {second_accordion_rule}
 - product_specs : des avantages différents de ceux de product_benefits
+- product_benefits.icon : l'icône qui illustre le mieux l'avantage, un nom de cette liste exactement : {icon_names}
 {"- Les mini_reviews.text sont en texte simple (AUCUN HTML)" if mini_reviews else ""}
 - {lang_note}
 

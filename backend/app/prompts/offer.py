@@ -1,12 +1,33 @@
 """Prompt of the offer texts: the pack above the buy button, the countdown, the announcement bar and
 the "How it works" section. Schema identical to mock_generator._mock_offer and elite_modifier."""
 from app.prompts.copy_style import build_product_context, explains_usage, final_check, image_note, language_rules, style_guide
+from app.services.theme.offers import describe, headline, offer_title, plan_offers, seller_offer_text
 
 BUNDLE_STYLES = ("classic", "images", "gifts")
 
 
+def _option_line(offer: dict, first: bool) -> str:
+    title = offer_title(offer, "fr") or ""
+    subtitle = "Son avantage (2 à 6 mots)"
+    tag = "" if first else "Étiquette courte ou vide"
+    ribbon = "" if first else "Badge court ou vide (ex. LE PLUS POPULAIRE)"
+    return (f'      {{"buy": {offer["buy"]}, "free": {offer["free"]}, "discount_percent": {offer["discount_percent"]}, '
+            f'"title": "{title}", "subtitle": "{subtitle}", "tag": "{tag}", "ribbon": "{ribbon}"}}')
+
+
 def build_offer_prompt(context: dict) -> tuple[str, str]:
     quality_rule, lang_note = language_rules(context.get("language", "fr"))
+    if context.get("offer_plan"):
+        offers, seller = context["offer_plan"], bool(context.get("seller_offer"))
+    else:
+        offers, seller = plan_offers(context)
+    count = len(offers)
+    seller_text = seller_offer_text(context)[0] if seller else ""
+    offers_list = "\n".join(f"{i}. {describe(o)}" for i, o in enumerate(offers, 1))
+    options_schema = ",\n".join(_option_line(o, i == 0) for i, o in enumerate(offers))
+    best = (headline(offers[-1], "fr") or "").upper()
+    origin = ("Ce sont les offres du vendeur : reprends-les telles quelles, avec ses prix et ses noms."
+              if seller else "Ce sont les offres par défaut de la boutique.")
 
     if explains_usage(context):
         steps_rule = ("Les 4 étapes pour se servir du produit, dans l'ordre, une action par étape "
@@ -18,6 +39,8 @@ def build_offer_prompt(context: dict) -> tuple[str, str]:
                       "choisir, recevoir, profiter du produit au quotidien, être satisfait ou remboursé.")
         note_rule = "Une phrase rassurante et honnête (livraison, retours ou garantie)"
 
+    seller_note = f"OFFRE DU VENDEUR, telle qu'il l'a écrite : {seller_text}\n" if seller_text else ""
+
     system = f"""Tu écris les offres de boutiques en ligne qui vendent : packs, minuteur d'offre, bandeau d'annonce et section « Comment ça marche ». Tout le monde comprend tes textes du premier coup.
 Tu réponds UNIQUEMENT en JSON valide, sans texte autour.
 
@@ -25,18 +48,12 @@ Tu réponds UNIQUEMENT en JSON valide, sans texte autour.
 
 {style_guide(context)}
 
-LE PACK (au-dessus du bouton d'ajout au panier) : 3 offres du même produit, comme les applications de packs (Kaching Bundles).
+LE PACK (au-dessus du bouton d'ajout au panier) : {count} offres du même produit, comme les applications de packs (Kaching Bundles).
+Les offres sont déjà choisies, avec leurs nombres et leurs titres : tu écris seulement les textes autour (sous-titres, étiquettes, badges, titre du pack). {origin}
 Choisis le style qui va le mieux au produit :
 - "classic" : objets du quotidien, mode, accessoires, gadgets (boutons ronds, titres simples) ;
 - "images" : produits qu'on utilise et qu'on rachète (savon, crème, complément, recharge) : packs « cure », étiquette à côté du titre ;
-- "gifts" : beauté, soins, routines : titres en majuscules, bandeaux « OFFRE DÉCOUVERTE », « LA PLUS POPULAIRE ».
-Chaque offre a des nombres : "buy" = articles payés, "free" = articles offerts en plus, "discount_percent" = réduction sur le total.
-Le titre dit EXACTEMENT ce que disent les nombres :
-- buy 1, free 0, discount_percent 0 → « 1 acheté » / « L'essentiel »
-- buy 2, free 0, discount_percent 15 → « 1 acheté, le 2e à -30 % » (2 articles, -15 % sur le total = -30 % sur le 2e)
-- buy 2, free 0, discount_percent 20 → « 2 achetés = -20 % »
-- buy 3, free 1 → « 3 achetés = 1 offert » (4 articles, on en paie 3)
-- buy 1, free 2 → « 1 acheté = 2 offerts » (3 articles, on en paie 1 : seulement pour un petit prix)
+- "gifts" : beauté, soins, routines : titres en majuscules, badges « OFFRE DÉCOUVERTE », « LA PLUS POPULAIRE ».
 Exemples de textes qui marchent (à adapter au produit, jamais à recopier) :
 - classic : sous-titres « Livraison gratuite », bandeaux « LE PLUS POPULAIRE », « MEILLEURE VENTE » ;
 - images : étiquettes « CURE 60 JOURS », « CURE 100 JOURS », sous-titres « Premiers résultats visibles dès 7 jours », bandeaux « Best-Seller », « Le plus rentable » ;
@@ -47,6 +64,9 @@ Les sous-titres donnent l'avantage de l'offre pour le client. Pas de faux stock 
 
 {lang_note}
 {image_note(context)}
+LES {count} OFFRES DU PACK (ne change ni leur nombre, ni leurs nombres, ni leurs titres) :
+{offers_list}
+{seller_note}
 Écris les textes des offres. Réponds en JSON avec ce schéma EXACT :
 
 {{
@@ -54,13 +74,11 @@ Les sous-titres donnent l'avantage de l'offre pour le client. Pas de faux stock 
     "style": "classic, images ou gifts",
     "headline": "Titre court au-dessus des offres, en majuscules (ex. CHOISISSEZ VOTRE PACK)",
     "options": [
-      {{"buy": 1, "free": 0, "discount_percent": 0, "title": "Offre de base", "subtitle": "Son avantage (2 à 6 mots)", "tag": "", "ribbon": ""}},
-      {{"buy": 2, "free": 0, "discount_percent": 15, "title": "Offre la plus choisie", "subtitle": "Son avantage", "tag": "Étiquette courte ou vide", "ribbon": "LE PLUS POPULAIRE"}},
-      {{"buy": 3, "free": 1, "discount_percent": 0, "title": "Meilleure affaire", "subtitle": "Son avantage", "tag": "Étiquette courte ou vide", "ribbon": "MEILLEURE VENTE"}}
+{options_schema}
     ]
   }},
   "timer": {{
-    "heading": "La meilleure offre du pack, en majuscules, 3 à 6 mots (ex. 2 ACHETÉS = -15 %)",
+    "heading": "{best}",
     "subtext": "Une phrase courte qui donne envie d'en profiter",
     "button": "Texte du bouton (2 à 4 mots)"
   }},
@@ -79,12 +97,12 @@ Les sous-titres donnent l'avantage de l'offre pour le client. Pas de faux stock 
 }}
 
 CONTRAINTES :
-- Exactement 3 options : la 1re est l'offre simple (buy 1, free 0, discount_percent 0, pas de bandeau) ; les suivantes donnent de plus en plus d'avantages
-- Une offre a soit des articles offerts, soit une réduction, jamais les deux ; discount_percent entre 0 et 40 ; 6 articles au plus par offre
-- Le titre de chaque offre suit exactement ses nombres ; le minuteur reprend la meilleure offre avec les mêmes nombres
+- Exactement {count} options, celles de la liste, dans cet ordre, avec leurs nombres et leurs titres ; la 1re n'a pas de badge
+- Les sous-titres, étiquettes et badges parlent de l'offre telle qu'elle est (jamais d'autre prix, d'autre réduction ni d'autre quantité)
+- Le minuteur reprend la meilleure offre : « {best} »
 - L'offre dure plusieurs jours : ni le minuteur ni le bandeau ne disent « aujourd'hui », « ce soir », « avant la fin de la journée », une durée ou une heure ; écris plutôt « jusqu'à la fin de l'offre » ou « avant la fin du compte à rebours »
-- Les réductions du pack sont celles que tu choisis ici, pas des chiffres inventés : écris-les avec le signe % (« -15 % »), jamais en lettres
-- Titres d'offre : 30 caractères maximum ; sous-titres : 45 ; étiquettes et bandeaux : 20 ; titre du pack : 35
+- Les réductions sont celles des offres, pas des chiffres inventés : écris-les avec le signe % (« -15 % »), jamais en lettres
+- Sous-titres : 45 caractères maximum ; étiquettes et badges : 20 ; titre du pack : 35
 - how_it_works.steps : {steps_rule}
 - Pas de HTML, pas d'emoji
 - Les textes entre guillemets ci-dessus sont des consignes : remplace-les par de vrais textes

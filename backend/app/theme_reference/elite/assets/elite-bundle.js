@@ -1,6 +1,8 @@
 /* Pack (quantity offers), added by the theme tool.
    The chosen offer is written into the product form as cart lines (items[n][id], items[n][quantity]);
-   the theme's own product form then adds them all to the cart and opens the cart drawer. */
+   the theme's own product form then adds them all to the cart and opens the cart drawer.
+   The prices and the texts with figures ({saved_total}...) follow the chosen variants; the countdown
+   counts down to the seller's date and hides itself at the end. */
 (function () {
   if (customElements.get('elite-bundle')) return;
 
@@ -27,6 +29,10 @@
     return (format || '{{amount}}').replace(/\{\{\s*\w+\s*\}\}/, value);
   }
 
+  function pad(number) {
+    return (number < 10 ? '0' : '') + number;
+  }
+
   class EliteBundle extends HTMLElement {
     connectedCallback() {
       if (this.ready) return;
@@ -37,6 +43,7 @@
         this.variants = [];
       }
       this.moneyFormat = this.dataset.money;
+      this.priceDisplay = this.dataset.priceDisplay || 'total';
       this.options = Array.from(this.querySelectorAll('[data-option]'));
       this.form = document.getElementById(this.dataset.form);
       this.idInput = this.form ? this.form.querySelector('input[name="id"]') : null;
@@ -65,6 +72,7 @@
         });
         this.form.addEventListener('submit', () => this.write(), true);
       }
+      this.startTimer();
       if (!this.selected()) this.select(this.options[0]);
       else this.update();
     }
@@ -108,7 +116,48 @@
       var free = Math.min(Number(option.dataset.free) || 0, qty - 1);
       var discount = Number(option.dataset.discount) || 0;
       var total = Math.floor((price * (qty - free) / qty) * (100 - discount) / 100);
-      return { total: total, compare: compare };
+      var off = Number(option.dataset.off) || 0;  // amount off the total
+      if (off > 0) total = Math.max(0, total - off);
+      var fixed = Number(option.dataset.fixed) || 0;  // the seller's own pack price
+      if (fixed > 0) total = fixed;
+      return { total: total, compare: compare, qty: qty, free: free };
+    }
+
+    // The figures the texts can show, as Kaching Bundles names them
+    figures(option, sums) {
+      var saved = Math.max(0, sums.compare - sums.total);
+      var money = (cents) => formatMoney(cents, this.moneyFormat);
+      return {
+        saved: saved,
+        values: {
+          saved_total: money(saved),
+          saved_percentage: (sums.compare > 0 ? Math.floor(saved * 100 / sums.compare) : 0) + (this.dataset.pct || '%'),
+          saved_amount: money(Math.floor(saved / sums.qty)),
+          new_total: money(sums.total),
+          new_price: money(Math.floor(sums.total / sums.qty)),
+          original_total: money(sums.compare),
+          original_price: money(Math.floor(sums.compare / sums.qty)),
+          quantity: String(sums.qty),
+          buy_quantity: String(sums.qty - sums.free),
+          get_quantity: String(sums.free),
+          product: this.dataset.product || ''
+        }
+      };
+    }
+
+    texts(option, sums) {
+      var figures = this.figures(option, sums);
+      option.querySelectorAll('[data-tpl]').forEach((element) => {
+        var template = element.dataset.tpl || '';
+        if (template.indexOf('{') === -1) return;
+        var text = template.replace(/\{\s*(\w+)\s*\}/g, (all, name) =>
+          Object.prototype.hasOwnProperty.call(figures.values, name) ? figures.values[name] : all);
+        var empty = !text.trim() || (figures.saved <= 0 && /\{\s*saved/.test(template));
+        element.textContent = text;
+        if (element.classList.contains('eb__title')) return;
+        element.hidden = empty;
+        if (element.classList.contains('eb__ribbon')) option.classList.toggle('has-ribbon', !empty);
+      });
     }
 
     lines() {
@@ -128,16 +177,23 @@
     update() {
       this.options.forEach((option) => {
         var sums = this.totals(option);
+        var perItem = this.priceDisplay !== 'total';
+        var shown = perItem ? Math.floor(sums.total / sums.qty) : sums.total;
+        var shownCompare = perItem ? Math.floor(sums.compare / sums.qty) : sums.compare;
         var price = option.querySelector('.eb__prices [data-price]');
         var compare = option.querySelector('.eb__prices [data-compare]');
-        if (price) price.textContent = formatMoney(sums.total, this.moneyFormat);
+        var total = option.querySelector('.eb__prices [data-total]');
+        if (price) price.textContent = formatMoney(shown, this.moneyFormat);
         if (compare) {
-          compare.textContent = formatMoney(sums.compare, this.moneyFormat);
-          compare.hidden = sums.compare <= sums.total;
+          compare.textContent = formatMoney(shownCompare, this.moneyFormat);
+          compare.hidden = shownCompare <= shown;
         }
+        if (total) total.textContent = formatMoney(sums.total, this.moneyFormat);
+        this.texts(option, sums);
       });
       this.write();
       this.buttonPrice();
+      this.themePrice();
     }
 
     write() {
@@ -175,6 +231,55 @@
         });
         this.observer.observe(label, { childList: true, characterData: true, subtree: true });
       }
+    }
+
+    // "The product price follows the chosen offer": the theme's price block shows the pack's price
+    themePrice() {
+      if (this.dataset.themePrice !== 'true' || !this.dataset.form) return;
+      var holder = document.getElementById('price-' + this.dataset.form.replace(/^product-form-/, ''));
+      var option = this.selected();
+      if (!holder || !option) return;
+      var sums = this.totals(option);
+      var price = formatMoney(sums.total, this.moneyFormat);
+      var compare = formatMoney(sums.compare, this.moneyFormat);
+      this.settingPrice = true;
+      var box = holder.querySelector('.price');
+      holder.querySelectorAll('.price__regular .price-item--regular, .price-item--sale').forEach((item) => { item.textContent = price; });
+      holder.querySelectorAll('.price__compare-price .price-item--regular, .price__sale s.price-item').forEach((item) => { item.textContent = compare; });
+      if (box) box.classList.toggle('price--on-sale', sums.compare > sums.total);
+      var badge = holder.querySelector('.price__badge-sale .nowrap');
+      if (badge && sums.compare > 0) {
+        var pct = Math.floor((sums.compare - sums.total) * 100 / sums.compare);
+        badge.textContent = badge.textContent.replace(/\d+\s?%/, pct + '%');
+      }
+      this.settingPrice = false;
+      if (!this.priceObserver) {
+        // the theme rewrites its price when the variant changes: write the pack's price again
+        this.priceObserver = new MutationObserver(() => {
+          if (!this.settingPrice) setTimeout(() => this.themePrice(), 0);
+        });
+        this.priceObserver.observe(holder, { childList: true });
+      }
+    }
+
+    startTimer() {
+      var timer = this.querySelector('[data-eb-timer]');
+      if (!timer) return;
+      var end = Number(timer.dataset.end) * 1000;
+      var left = timer.querySelector('[data-eb-left]');
+      var tick = () => {
+        var rest = Math.floor((end - Date.now()) / 1000);
+        if (!end || rest <= 0) {
+          timer.hidden = true;
+          clearInterval(this.timerId);
+          return;
+        }
+        var days = Math.floor(rest / 86400);
+        var time = pad(Math.floor(rest % 86400 / 3600)) + ':' + pad(Math.floor(rest % 3600 / 60)) + ':' + pad(rest % 60);
+        if (left) left.textContent = (days > 0 ? pad(days) + ':' : '') + time;
+      };
+      tick();
+      this.timerId = setInterval(tick, 1000);
     }
   }
 

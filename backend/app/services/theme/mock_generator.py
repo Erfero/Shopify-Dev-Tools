@@ -24,6 +24,7 @@ import copy
 import logging
 from datetime import date
 from typing import AsyncGenerator
+from app.services.theme.offers import apply_plan, plan_offers
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +43,8 @@ def _build_mock_data(
     siret: str | None = None,
     delivery_delay: str = "3-5 jours ouvrés",
     return_policy_days: str = "30",
+    marketing_offer: str | None = None,
+    marketing_angles: str | None = None,
 ) -> dict[str, dict]:
     product = product_names[0] if product_names else "Produit Premium"
     lang = language.lower()
@@ -85,7 +88,7 @@ def _build_mock_data(
         "faq":          faq_data,
         "story_page":   story_data,
         "global_texts": _mock_global_texts(store_name, product, target_gender, lang),
-        "offer":        _mock_offer(lang),
+        "offer":        _mock_offer(lang, {"marketing_offer": marketing_offer, "marketing_angles": marketing_angles}),
     }
 
 
@@ -104,6 +107,7 @@ async def generate_mock_texts(
     return_policy_days: str = "30",
     marketing_angles: str | None = None,
     theme_family: str = "story",
+    marketing_offer: str | None = None,
 ) -> AsyncGenerator[tuple[str, str, dict | None], None]:
     """Yield (step_id, status, data) tuples — same interface as generate_all_texts."""
     all_mock = _build_mock_data(
@@ -111,6 +115,7 @@ async def generate_mock_texts(
         product_description or "", language,
         target_gender, product_price, store_address,
         siret, delivery_delay, return_policy_days,
+        marketing_offer=marketing_offer, marketing_angles=marketing_angles,
     )
 
     steps = [
@@ -2181,7 +2186,7 @@ _MOCK_OFFER = {
             {"buy": 3, "free": 1, "discount_percent": 0, "title": "3 achetés = 1 offert", "subtitle": "Le meilleur prix",
              "tag": "", "ribbon": "MEILLEURE VENTE"}]},
         "timer": {"heading": "3 ACHETÉS = 1 OFFERT", "subtext": "Profitez de l'offre avant la fin.", "button": "J'en profite"},
-        "announcement": "Livraison gratuite aujourd'hui",
+        "announcement": "Livraison gratuite sur toutes les commandes",
         "how_it_works": {"badge": "Comment ça marche", "heading": "Prêt en quelques minutes", "steps": [
             {"title": "Ouvrez", "text": "Sortez le produit de sa boîte."},
             {"title": "Réglez", "text": "Choisissez le réglage qui vous va."},
@@ -2197,7 +2202,7 @@ _MOCK_OFFER = {
             {"buy": 3, "free": 1, "discount_percent": 0, "title": "Buy 3, get 1 free", "subtitle": "Best price",
              "tag": "", "ribbon": "BEST SELLER"}]},
         "timer": {"heading": "BUY 3, GET 1 FREE", "subtext": "Enjoy the offer before it ends.", "button": "Get the offer"},
-        "announcement": "Free shipping today",
+        "announcement": "Free shipping on every order",
         "how_it_works": {"badge": "How it works", "heading": "Ready in a few minutes", "steps": [
             {"title": "Open", "text": "Take the product out of its box."},
             {"title": "Set", "text": "Pick the setting you like."},
@@ -2208,5 +2213,8 @@ _MOCK_OFFER = {
 }
 
 
-def _mock_offer(lang: str = "fr") -> dict:
-    return copy.deepcopy(_MOCK_OFFER["fr" if lang.startswith("fr") else "en"])
+def _mock_offer(lang: str = "fr", context: dict | None = None) -> dict:
+    """The fixed offer texts, with the pack's offers planned like the real generation: the seller's, else
+    the default ones."""
+    offers, seller = plan_offers(context or {})
+    return apply_plan(copy.deepcopy(_MOCK_OFFER["fr" if lang.startswith("fr") else "en"]), offers, lang, seller)

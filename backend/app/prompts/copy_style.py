@@ -187,6 +187,11 @@ def build_product_context(context: dict) -> str:
     if angles:
         parts.append("ANGLES MARKETING DU VENDEUR (priorité absolue, le cœur de tous les textes) :\n" + angles)
 
+    offer = (context.get("marketing_offer") or "").strip()
+    if offer:
+        parts.append("OFFRE MARKETING DU VENDEUR (les seules offres et les seuls prix à citer ; n'en invente pas d'autres) :\n"
+                     + offer)
+
     brief = context.get("market_brief") or {}
     if brief:
         found_angles = [

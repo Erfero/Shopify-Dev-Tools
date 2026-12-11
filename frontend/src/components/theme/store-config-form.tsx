@@ -25,6 +25,7 @@ export interface StoreConfig {
   delivery_delay: string;
   return_policy_days: string;
   marketing_angles: string;
+  marketing_offer: string;
 }
 
 interface StoreConfigFormProps {
@@ -57,6 +58,7 @@ export function StoreConfigForm({ themeName, onSubmit, isGenerating, initialValu
   const [returnPolicyDays, setReturnPolicyDays] = useState(iv.return_policy_days ?? "30");
   const [legalOpen, setLegalOpen] = useState(false);
   const [marketingAngles, setMarketingAngles] = useState(iv.marketing_angles ?? "");
+  const [marketingOffer, setMarketingOffer] = useState(iv.marketing_offer ?? "");
 
   // Restore image previews when re-mounting with existing images
   useEffect(() => {
@@ -180,6 +182,7 @@ export function StoreConfigForm({ themeName, onSubmit, isGenerating, initialValu
       delivery_delay: deliveryDelay,
       return_policy_days: returnPolicyDays,
       marketing_angles: marketingAngles,
+      marketing_offer: marketingOffer,
     });
   };
 
@@ -416,6 +419,25 @@ export function StoreConfigForm({ themeName, onSubmit, isGenerating, initialValu
           />
           <p className="text-xs text-muted-foreground">
             Les raisons pour lesquelles on achète votre produit, de la plus importante à la moins importante. Elles guident tous les textes ; l&apos;IA les complète avec une recherche sur internet.
+          </p>
+        </div>
+
+        <div className="space-y-2">
+          <Label htmlFor="marketing-offer" className="text-sm font-medium">
+            Offre marketing{" "}
+            <span className="font-normal text-muted-foreground">(optionnel)</span>
+          </Label>
+          <Textarea
+            id="marketing-offer"
+            placeholder="Ex : Avion seul à 44,90 €. Pack Duo à 79,90 € (deux avions pour jouer à deux). Ou : 1 acheté · 2 achetés = 1 offert · 3 achetés = 2 offerts"
+            value={marketingOffer}
+            onChange={(e) => setMarketingOffer(e.target.value)}
+            disabled={isGenerating}
+            rows={3}
+            className="resize-none"
+          />
+          <p className="text-xs text-muted-foreground">
+            Le pack du thème Elite affiche exactement vos offres (2 offres = 2 choix, 3 offres = 3 choix), avec vos prix, et le compte à rebours et le bandeau du haut annoncent la meilleure. Vide : 1 acheté, 2 achetés = 1 offert, 3 achetés = 2 offerts.
           </p>
         </div>
 

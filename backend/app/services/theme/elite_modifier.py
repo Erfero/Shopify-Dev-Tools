@@ -10,6 +10,8 @@ from pathlib import Path
 from app.prompts.global_texts import product_tagline, recommendation_banner
 from app.prompts.offer import BUNDLE_STYLES
 from app.services.theme.elite_structure import FAQ_QUESTIONS, HOW_IT_WORKS_STEPS, offer_end
+from app.services.theme.offers import MAX_OFFERS, apply_plan, plan_offers
+from app.services.theme.elite_code import BENEFIT_ICONS, BENEFITS
 from app.services.theme.theme_modifier import (
     _accordion_headings, _apply_colors, _distinct_advantages, _inline, _sanitize_richtext, _switch_locale_files,
     default_cta, delivery_accordion, delivery_steps, marquee_heading, newsletter_heading, review_headings,
@@ -62,11 +64,11 @@ _DEFAULT_OFFER = {
     "fr": {
         "bundle": {"style": "classic", "headline": "CHOISISSEZ VOTRE PACK", "options": [
             {"buy": 1, "free": 0, "discount_percent": 0, "title": "1 acheté", "subtitle": "Pour découvrir"},
-            {"buy": 2, "free": 0, "discount_percent": 15, "title": "1 acheté, le 2e à -30 %", "subtitle": "Idéal pour offrir",
+            {"buy": 2, "free": 1, "discount_percent": 0, "title": "2 achetés = 1 offert", "subtitle": "Idéal pour offrir",
              "ribbon": "LE PLUS POPULAIRE"},
-            {"buy": 3, "free": 1, "discount_percent": 0, "title": "3 achetés = 1 offert", "subtitle": "Le meilleur prix",
-             "ribbon": "MEILLEURE VENTE"}]},
-        "timer": {"heading": "3 ACHETÉS = 1 OFFERT", "subtext": "Profitez de l'offre avant la fin.", "button": "J'en profite"},
+            {"buy": 3, "free": 2, "discount_percent": 0, "title": "3 achetés = 2 offerts", "subtitle": "Le meilleur prix",
+             "ribbon": "MEILLEURE AFFAIRE"}]},
+        "timer": {"heading": "3 ACHETÉS = 2 OFFERTS", "subtext": "Profitez de l'offre avant la fin.", "button": "J'en profite"},
         "how_it_works": {"badge": "Comment ça marche", "heading": "Simple comme 1, 2, 3", "steps": [
             {"title": "Commandez", "text": "Choisissez votre pack en quelques clics."},
             {"title": "Recevez", "text": "Votre colis arrive vite chez vous."},
@@ -76,11 +78,11 @@ _DEFAULT_OFFER = {
     "en": {
         "bundle": {"style": "classic", "headline": "CHOOSE YOUR PACK", "options": [
             {"buy": 1, "free": 0, "discount_percent": 0, "title": "Buy 1", "subtitle": "To try it"},
-            {"buy": 2, "free": 0, "discount_percent": 15, "title": "Buy 1, get 30% off the 2nd", "subtitle": "Perfect as a gift",
+            {"buy": 2, "free": 1, "discount_percent": 0, "title": "Buy 2, get 1 free", "subtitle": "Perfect as a gift",
              "ribbon": "MOST POPULAR"},
-            {"buy": 3, "free": 1, "discount_percent": 0, "title": "Buy 3, get 1 free", "subtitle": "Best price",
-             "ribbon": "BEST SELLER"}]},
-        "timer": {"heading": "BUY 3, GET 1 FREE", "subtext": "Enjoy the offer before it ends.", "button": "Get the offer"},
+            {"buy": 3, "free": 2, "discount_percent": 0, "title": "Buy 3, get 2 free", "subtitle": "Best price",
+             "ribbon": "BEST VALUE"}]},
+        "timer": {"heading": "BUY 3, GET 2 FREE", "subtext": "Enjoy the offer before it ends.", "button": "Get the offer"},
         "how_it_works": {"badge": "How it works", "heading": "As easy as 1, 2, 3", "steps": [
             {"title": "Order", "text": "Pick your pack in a few clicks."},
             {"title": "Receive", "text": "Your parcel arrives quickly."},
@@ -113,9 +115,17 @@ def _number(value, low: int, high: int) -> int:
         return low
 
 
-def offer_texts(all_results: dict, language: str) -> dict:
-    """The generated offer, checked: 3 pack offers whose numbers the theme can apply, the countdown,
-    the announcement and the 4 steps. Whatever is missing comes from _DEFAULT_OFFER."""
+def _amount(value) -> str:
+    """A pack price written by the seller ("79,90"), or "" when it is not one."""
+    text = str(value or "").strip()
+    return text if re.fullmatch(r"\d{1,5}(?:[.,]\d{1,2})?", text) else ""
+
+
+def offer_texts(all_results: dict, language: str, context: dict | None = None) -> dict:
+    """The generated offer, checked: 2 or 3 pack offers whose numbers the theme can apply, the countdown,
+    the announcement and the 4 steps. Without usable offers, the pack shows the seller's offers (context: the
+    "Offre marketing" field and the marketing angles), else the default ones; the other missing texts come
+    from _DEFAULT_OFFER."""
     default = _DEFAULT_OFFER["fr" if language[:2].lower() == "fr" else "en"]
     offer = all_results.get("offer") if isinstance(all_results.get("offer"), dict) else {}
     bundle = offer.get("bundle") if isinstance(offer.get("bundle"), dict) else {}
@@ -125,16 +135,27 @@ def offer_texts(all_results: dict, language: str) -> dict:
         for raw in raw_bundle.get("options") or []:
             if not isinstance(raw, dict) or not _plain(raw.get("title")):
                 continue
-            buy, free = _number(raw.get("buy"), 1, 6), _number(raw.get("free"), 0, 5)
-            discount = 0 if free else _number(raw.get("discount_percent"), 0, 40)
-            found.append({"quantity": min(buy + free, 10), "free": free, "discount": discount,
+            buy, free = _number(raw.get("buy"), 1, 10), _number(raw.get("free"), 0, 5)
+            discount = 0 if free else _number(raw.get("discount_percent"), 0, 90)
+            quantity = min(buy + free, 10)
+            found.append({"quantity": quantity, "free": free, "discount": discount,
+                          "price": _amount(raw.get("price")) if quantity > 1 else "",
                           "title": _plain(raw.get("title")), "subtitle": _plain(raw.get("subtitle")),
                           "tag": _plain(raw.get("tag")), "ribbon": _plain(raw.get("ribbon"))})
-        return found[:3]
+        return found[:MAX_OFFERS]
+
+    def usable(found: list[dict]) -> bool:
+        return len(found) >= 2 and len({o["quantity"] for o in found}) == len(found)
 
     options = options_of(bundle)
-    if len(options) < 3 or len({o["quantity"] for o in options}) < 3:
-        bundle, options = default["bundle"], options_of(default["bundle"])
+    if not usable(options):
+        offers, seller = plan_offers(context or {})
+        if seller:  # the seller's offers, their titles, the countdown and the announcement saying the best one
+            offer = apply_plan(offer, offers, language, seller)
+            bundle = {**default["bundle"], **{k: v for k, v in offer["bundle"].items() if v}}
+        else:
+            bundle = default["bundle"]
+        options = options_of(bundle)
     style = str(bundle.get("style") or "").strip().lower()
     style = style if style in BUNDLE_STYLES else "classic"
     timer = offer.get("timer") if isinstance(offer.get("timer"), dict) else {}
@@ -154,6 +175,35 @@ def offer_texts(all_results: dict, language: str) -> dict:
                          "steps": [{"title": _plain(s.get("title")), "text": _plain(s.get("text"))}
                                    for s in steps[:HOW_IT_WORKS_STEPS]]},
     }
+
+
+# An icon for a benefit when the generation did not choose one: words of the benefit (French, English) → icon
+_ICON_WORDS = [
+    (r"écran|ecran|screen", "monitor-off"), (r"livr|deliver|shipping|expédi", "truck"),
+    (r"rembours|garanti|refund|guarantee|protect|sécuri|secur|solide|résist|durable|incassable", "shield-check"),
+    (r"télécommande|manette|remote|jeu|jouer|game|play", "gamepad-2"), (r"avion|vol\b|voler|plane|fly", "plane"),
+    (r"dehors|plein air|outdoor|soleil|sun", "sun"), (r"enfant|bébé|kid|child|baby", "baby"),
+    (r"famille|ensemble|à deux|together|family|friends", "users"), (r"cadeau|offrir|gift", "gift"),
+    (r"rapide|vite|instant|fast|quick|énergie|energy", "zap"), (r"temps|minute|heure|time|hour", "clock"),
+    (r"batterie|recharg|usb|battery", "battery-charging"), (r"naturel|nature|bio|plante|organic|natural", "leaf"),
+    (r"\beau\b|hydrat|water", "droplet"), (r"léger|light", "feather"), (r"sommeil|dormir|nuit|sleep|night", "moon"),
+    (r"sport|muscle|fitness", "dumbbell"), (r"chien|chat|animal|pet|dog|cat", "paw-print"),
+    (r"facile|simple|montage|install|easy", "wrench"), (r"papier|feuille|paper|sheet", "file"),
+    (r"stable|gyroscope|précis|precise|performance", "gauge"), (r"qualité|premium|quality", "award"),
+    (r"maison|home|house", "house"), (r"retour|return", "rotate-ccw"), (r"paiement|payment|carte|card", "credit-card"),
+    (r"service|support|client|customer", "headphones"), (r"recycl|écolo|eco", "recycle"),
+    (r"chaud|chaleur|warm|heat", "flame"), (r"froid|frais|cold|cool", "snowflake"),
+    (r"application|appli|app\b|téléphone|smartphone|phone", "smartphone"),
+]
+
+
+def benefit_icon(benefit: dict) -> str:
+    """The benefit's icon: the one the generation chose when it exists, else one found from its words."""
+    chosen = str(benefit.get("icon") or "").strip().lower()
+    if chosen in BENEFIT_ICONS:
+        return chosen
+    text = " ".join(str(benefit.get(k) or "") for k in ("short_title", "description")).lower()
+    return next((icon for words, icon in _ICON_WORDS if re.search(words, text)), "check")
 
 
 def _plain(value) -> str:
@@ -349,20 +399,23 @@ def _write_how_it_works(page: _Page, section: dict | None, how: dict) -> None:
 
 
 def _write_bundle(page: _Page, block: dict | None, offer: dict, language: str) -> None:
-    """The pack above the buy button: the style and the 3 offers chosen for the product."""
+    """The pack above the buy button: the style and the 2 or 3 offers chosen for the product.
+    An offer the pack does not have gets the quantity 0, which hides it."""
     if block is None:
         return
     page.set(block, "layout", offer["style"])
     page.set(block, "headline", offer["headline"])
     page.set(block, "preselected", "2")
     page.set(block, "shipping_label", _fixed("free_shipping", language))
-    for i, option in enumerate(offer["options"], 1):
-        page.set(block, f"option_{i}_quantity", option["quantity"])
-        page.set(block, f"option_{i}_free", option["free"])
-        page.set(block, f"option_{i}_discount", option["discount"])
+    for i in range(1, MAX_OFFERS + 1):
+        option = offer["options"][i - 1] if i <= len(offer["options"]) else None
+        page.set(block, f"option_{i}_quantity", option["quantity"] if option else 0)
+        page.set(block, f"option_{i}_free", option["free"] if option else 0)
+        page.set(block, f"option_{i}_discount", option["discount"] if option else 0)
+        page.set(block, f"option_{i}_price", option["price"] if option else "")
         for key in ("title", "subtitle", "tag", "ribbon"):
-            page.set(block, f"option_{i}_{key}", option[key])
-        page.set(block, f"option_{i}_free_shipping", offer["style"] == "gifts" and i > 1)
+            page.set(block, f"option_{i}_{key}", option[key] if option else "")
+        page.set(block, f"option_{i}_free_shipping", bool(option) and offer["style"] == "gifts" and i > 1)
 
 
 def _write_faq(page: _Page, section: dict | None, faq: dict) -> None:
@@ -555,10 +608,15 @@ def _product(page: _Page, pp: dict, hp: dict, faq: dict, ai_ui: dict, store_name
             page.set(block, "name", _fixed("buyers_name", language))
             page.set(block, "highlight_text", _fixed("buyers_count", language))
             page.set(block, "body_text", _fixed("buyers_text", language))
-        benefits = [b.get("short_title") for b in pp.get("product_benefits", [])[:4] if b.get("short_title")]
+        benefits = [b for b in pp.get("product_benefits", []) if isinstance(b, dict) and _plain(b.get("short_title"))][:4]
         for block in _blocks(main, "emoji_benefits")[:1]:
             if benefits:
-                page.set(block, "benefits", "".join(f"<p>✅ {_plain(b)}</p>" for b in benefits))
+                page.set(block, "benefits", "".join(f"<p>✅ {_plain(b['short_title'])}</p>" for b in benefits))
+        for block in _blocks(main, "elite_benefits")[:1]:
+            for i in range(1, BENEFITS + 1):
+                benefit = benefits[i - 1] if i <= len(benefits) else None
+                page.set(block, f"benefit_{i}", _plain(benefit["short_title"]) if benefit else "")
+                page.set(block, f"icon_{i}", benefit_icon(benefit) if benefit else "check")
         today, ready, delivered = delivery_steps(language, ai_ui)
         for block in _blocks(main, "delivery_timeline")[:1]:
             page.set(block, "heading", _fixed("delivery_estimate", language))
@@ -712,6 +770,8 @@ def apply_elite_texts(
     delivery_delay: str = "",
     return_policy_days: str = "30",
     product_name: str = "",
+    marketing_offer: str = "",
+    marketing_angles: str = "",
 ) -> set[str]:
     """Write the generated texts into an Elite theme. Returns the modified files."""
     ed: Path = structure.extract_dir
@@ -728,7 +788,7 @@ def apply_elite_texts(
     gt = all_results.get("global_texts") or {}
     ai_ui = gt.get("ui") or {}
 
-    offer = offer_texts(all_results, language)
+    offer = offer_texts(all_results, language, {"marketing_offer": marketing_offer, "marketing_angles": marketing_angles})
     pages = {rel: _Page(structure, rel) for rel in EDITABLE_JSON_FILES}
     if hp:
         _home(pages["templates/index.json"], hp, faq, store_name, language, ai_ui, offer)

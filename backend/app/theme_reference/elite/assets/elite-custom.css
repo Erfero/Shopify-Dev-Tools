@@ -17,6 +17,25 @@
   .image-with-text__grid--image-second:has(.image-with-text__media--small) { grid-template-columns: 3fr 2fr; }
 }
 
+/* Pictures are never cropped (the seller's rule, 2026-12-11): each picture keeps its own shape and the
+   full width of its place. Elite shows several of them in fixed frames that cut what does not fit. */
+.image-with-text .image-with-text__media { height: auto !important; min-height: 0 !important; max-height: none !important; }
+.image-with-text .image-with-text__media img { height: auto !important; max-height: none !important; object-fit: contain !important; }
+/* card layout: the picture fills its card instead of sitting inside a 32 px frame */
+.image-with-text.image-with-text--card .image-with-text__media:has(> .image-with-text__image) { padding: 0; }
+/* product photos: the thumbnails under the main photo show the whole photo too */
+.thumbnail img { object-fit: contain !important; }
+.elite-review-photo img,
+[class^="reviews-"][class*="__card--image"] > img { width: 100% !important; height: auto !important; object-fit: contain !important; }
+.reviews-section__card-image { aspect-ratio: auto !important; }
+.reviews-section__card-image img { height: auto !important; object-fit: contain !important; }
+[data-faq-section] [class$="__media"] img { height: auto !important; max-height: none !important; object-fit: contain !important; }
+.specifications__media-inner:has(.specifications__image) { min-height: 0; background: none; }
+.specifications__image { height: auto !important; object-fit: contain !important; }
+
+/* Animations on scroll: a picture or text that slides or grows in never makes the page scroll sideways */
+#MainContent { overflow-x: clip; }
+
 /* Centred texts */
 .image-with-text .image-with-text__content { text-align: center !important; }
 .image-with-text__content .image-with-text__button-wrapper { display: flex; justify-content: center; }
@@ -120,4 +139,19 @@
   .shopify-section-group-header-group .conversion-timer .timer-block__num { font-size: 26px; }
   .shopify-section-group-header-group .conversion-timer .timer-separator { font-size: 22px; }
   .shopify-section-group-header-group .conversion-timer .conversion-timer__button { padding: 10px 24px; font-size: 14px; }
+}
+
+/* Benefits with icons under the product title (block "Avantages avec icônes") */
+.product__info-container > .ebn { margin-top: var(--ebn-space, 24px) !important; margin-bottom: 2.4rem !important; }
+.ebn__list { display: flex; flex-direction: column; gap: 1.2rem; margin: 0; padding: 0; list-style: none; }
+.ebn--center .ebn__list { width: fit-content; max-width: 100%; margin: 0 auto; }
+.ebn__item { display: flex; align-items: center; gap: 1.2rem; margin: 0; color: var(--ebn-text, rgb(var(--color-foreground))); font-size: var(--ebn-text-size, 17px); font-weight: 600; line-height: 1.35; text-align: left; }
+.ebn__icon { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: calc(var(--ebn-icon, 20px) * 1.7); height: calc(var(--ebn-icon, 20px) * 1.7); border-radius: 50%; background: var(--ebn-bg, #e8f7ee); color: var(--ebn-color, #15a150); }
+.ebn__icon .elite-icon { width: var(--ebn-icon, 20px); height: var(--ebn-icon, 20px); display: block; }
+.ebn__icon--image { background: none; border-radius: 0; }
+.ebn__icon img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.ebn--plain .ebn__icon { width: calc(var(--ebn-icon, 20px) * 1.2); height: calc(var(--ebn-icon, 20px) * 1.2); background: none; border-radius: 0; }
+.ebn--plain .ebn__icon .elite-icon { width: calc(var(--ebn-icon, 20px) * 1.2); height: calc(var(--ebn-icon, 20px) * 1.2); }
+@media screen and (max-width: 749px) {
+  .ebn__item { font-size: calc(var(--ebn-text-size, 17px) * 0.92); gap: 1rem; }
 }

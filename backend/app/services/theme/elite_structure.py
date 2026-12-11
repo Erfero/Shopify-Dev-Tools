@@ -119,7 +119,7 @@ _PRODUCT_BLOCKS = {
     "variant_picker": "variant_picker", "buy_buttons": "buy_buttons", "review": "reviews", "text": "text",
     "delivery_estimation": "delivery_timeline", "timer": "countdown_timer", "description-faq": "product_accordion",
 }
-_PRODUCT_ICON_LISTS = ("emoji_benefits", "icon-with-text")
+_PRODUCT_ICON_LISTS = ("elite_benefits", "icon-with-text")  # elite_benefits: the tool's benefits with real icons
 
 # Story's global design (config/settings_data.json of the Story theme)
 STORY_DESIGN = {"type_header_font": "poppins_n4", "type_body_font": "poppins_n4", "heading_scale": 100,
@@ -461,7 +461,7 @@ def _shape_main_product(ed: Path, section: dict, story: dict | None) -> dict:
     """Elite's product blocks in Story's order.
 
     Story → Elite: Trustpilot line → trustpilot_chip, title, price, social proof → buyers_chip,
-    benefits → emoji_benefits, variant picker, buy buttons, 3 mini reviews → reviews (off until
+    benefits → elite_benefits (Elite's emoji_benefits, switched off), variant picker, buy buttons, 3 mini reviews → reviews (off until
     elite_modifier writes them), tagline → text, delivery estimation → delivery_timeline, timer → countdown_timer,
     accordions → product_accordion, guarantees → icon-with-text.
     Elite blocks that Story does not have (stock, payment icons, bundles...) are kept, switched off,
@@ -484,6 +484,8 @@ def _shape_main_product(ed: Path, section: dict, story: dict | None) -> dict:
             icon_lists += 1
         else:
             elite_type = _PRODUCT_BLOCKS.get(story_type)
+        if elite_type == "elite_benefits" and allowed and elite_type not in allowed:
+            elite_type = "emoji_benefits"  # a theme whose product section the tool could not change
         if not elite_type or (allowed and elite_type not in allowed):
             continue
         if free.get(elite_type):
@@ -740,4 +742,38 @@ def rebuild_elite_structure(ed: Path) -> set[str]:
         modified.add("templates/page.tracking.json")
     if _ensure_faq_page(ed):
         modified.add("templates/page.faq.json")
+    return modified | _uncropped(ed)
+
+
+# Settings that make Elite crop pictures to a frame (the seller's rule, 2026-12-11: never cropped), and the
+# value that shows the whole picture. Elite's own product template fills the photo frame ("cover"), which cuts
+# the photos; "contain" shows them whole. The product photos keep Elite's size and its limit to the screen's
+# height (the seller: "ramène ça à sa taille normale").
+UNCROPPED = {"image_ratio": "adapt", "media_fit": "contain"}
+
+
+def _uncropped(ed: Path) -> set[str]:
+    """Every template shows its pictures whole, at their own shape. Returns the modified files."""
+    modified = set()
+    for path in sorted((ed / "templates").glob("*.json")):
+        try:
+            data, comment, compact = _read(path)
+        except (OSError, ValueError):
+            continue
+        changed = False
+        for section in (data.get("sections") or {}).values():
+            if not isinstance(section, dict) or not section.get("type"):
+                continue
+            specs = _specs(_schema(ed, section["type"]).get("settings"))
+            settings = section.get("settings") or {}
+            # also when the setting is missing from the template: the schema's default may crop
+            wanted = {k: v for k, v in UNCROPPED.items() if k in specs and settings.get(k) != v}
+            if not wanted:
+                continue
+            before = dict(settings)
+            _put(section, specs, wanted)
+            changed |= section["settings"] != before
+        if changed:
+            write_theme_json(path, data, comment, compact)
+            modified.add(f"templates/{path.name}")
     return modified

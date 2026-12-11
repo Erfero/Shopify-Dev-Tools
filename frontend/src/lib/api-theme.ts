@@ -24,6 +24,7 @@ export interface GenerateRequest {
   delivery_delay: string;
   return_policy_days: string;
   marketing_angles?: string;
+  marketing_offer?: string;
 }
 
 export interface GenerationStep {
@@ -140,6 +141,9 @@ export async function generateTheme(
   }
   if (request.marketing_angles) {
     formData.append("marketing_angles", request.marketing_angles);
+  }
+  if (request.marketing_offer) {
+    formData.append("marketing_offer", request.marketing_offer);
   }
 
   if (request.product_images) {

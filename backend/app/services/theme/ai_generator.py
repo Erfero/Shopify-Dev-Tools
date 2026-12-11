@@ -18,6 +18,7 @@ from app.prompts.reviews import build_reviews_prompt
 from app.prompts.faq import build_faq_prompt
 from app.prompts.story_page import build_story_page_prompt
 from app.prompts.offer import build_offer_prompt
+from app.services.theme.offers import apply_plan, plan_offers
 from app.prompts.global_texts import build_global_texts_prompt, get_static_ui_translations, product_tagline, recommendation_banner
 from app.services.theme.market_research import research_market
 from app.services.theme.product_profile import needs_how_to
@@ -245,6 +246,12 @@ def _with_seller_notes(system_prompt: str, user_prompt: str, context: dict) -> t
             + user_prompt
         )
 
+    if context.get("marketing_offer"):
+        offer = context["marketing_offer"].strip()
+        user_prompt = (
+            f"OFFRE MARKETING DU VENDEUR (les seules offres et les seuls prix a citer) :\n{offer}\n\n" + user_prompt
+        )
+
     if context.get("marketing_angles"):
         angles = context["marketing_angles"].strip()
         system_prompt += (
@@ -297,6 +304,9 @@ def percent_signs(node, lang: str):
 
 async def _generate_step(step_id: str, prompt_builder, context: dict, image_paths: list[Path] | None) -> dict:
     """Generate one section's texts."""
+    if step_id == "offer":  # the pack's offers are the seller's (or the default ones), read here, not by the AI
+        context = {**context}
+        context["offer_plan"], context["seller_offer"] = plan_offers(context)
     system_prompt, user_prompt = prompt_builder(context)
     if step_id == "reviews":
         system_prompt, user_prompt = _with_seller_notes(system_prompt, user_prompt, context)
@@ -314,6 +324,8 @@ async def _generate_step(step_id: str, prompt_builder, context: dict, image_path
     if context.get("language") == "fr":
         result = join_elisions(result)
     result = percent_signs(result, context.get("language", "fr"))
+    if step_id == "offer":
+        result = apply_plan(result, context["offer_plan"], context.get("language", "fr"), context["seller_offer"])
 
     # Read by theme_modifier to choose the title of the second product accordion
     if step_id == "product_page":
@@ -359,6 +371,7 @@ async def generate_all_texts(
     delivery_delay: str = "3-5 jours ouvrés",
     return_policy_days: str = "30",
     marketing_angles: str | None = None,
+    marketing_offer: str | None = None,
     theme_family: str = "story",
 ) -> AsyncGenerator[tuple[str, str, dict | None], None]:
     """Research the market, then generate all theme texts step by step.
@@ -380,6 +393,7 @@ async def generate_all_texts(
         "delivery_delay": delivery_delay,
         "return_policy_days": return_policy_days,
         "marketing_angles": marketing_angles or "",
+        "marketing_offer": marketing_offer or "",
         "theme_family": theme_family,
     }
 
@@ -423,6 +437,7 @@ async def generate_single_section(
     delivery_delay: str = "3-5 jours ouvrés",
     return_policy_days: str = "30",
     marketing_angles: str | None = None,
+    marketing_offer: str | None = None,
     market_brief: dict | None = None,
     how_to: bool | None = None,
     home_spec_titles: list[str] | None = None,
@@ -454,6 +469,7 @@ async def generate_single_section(
         "delivery_delay": delivery_delay,
         "return_policy_days": return_policy_days,
         "marketing_angles": marketing_angles or "",
+        "marketing_offer": marketing_offer or "",
         "theme_family": theme_family,
         "market_brief": market_brief or {},
         "home_spec_titles": home_spec_titles or [],

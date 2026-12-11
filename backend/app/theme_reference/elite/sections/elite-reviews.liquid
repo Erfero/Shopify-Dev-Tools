@@ -106,8 +106,9 @@
     background: var(--erv-card); border: 1px solid var(--erv-border);
   }
   #erv-{{ section.id }} .erv__card--hidden { display: none; }
-  #erv-{{ section.id }} .erv__media { aspect-ratio: 1 / 1; background: rgba(var(--color-base-text, 26, 26, 26), 0.05); }
-  #erv-{{ section.id }} .erv__media img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  /* the whole photo, at its own shape: never cropped */
+  #erv-{{ section.id }} .erv__media { background: rgba(var(--color-base-text, 26, 26, 26), 0.05); }
+  #erv-{{ section.id }} .erv__media img { width: 100%; height: auto; display: block; }
   #erv-{{ section.id }} .erv__body { display: flex; flex-direction: column; gap: 0.6rem; padding: 1.4rem 1.6rem 1.6rem; }
   #erv-{{ section.id }}.erv--center .erv__body { align-items: center; text-align: center; }
   #erv-{{ section.id }} .erv__stars { color: var(--erv-star); font-size: 1.7rem; letter-spacing: 0.1rem; line-height: 1; }

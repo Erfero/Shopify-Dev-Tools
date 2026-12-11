@@ -26,6 +26,7 @@ _NO_SPACES = {"zh", "ja", "th", "lo", "km", "my"}
 _SKIPPED_KEYS = {
     "mini_reviews", "year", "ui", "cart", "delivery", "settings",
     "announcement_timer", "link_list_headings", "newsletter_heading", "newsletter_text", "trust_badges",
+    "icon",  # an icon name of the product benefits
 }
 
 _EMPTY_WORDS = {

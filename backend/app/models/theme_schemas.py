@@ -23,6 +23,7 @@ class GenerateRequest(BaseModel):
     delivery_delay: str = "3-5 jours ouvrés"
     return_policy_days: str = "30"
     marketing_angles: Optional[str] = None
+    marketing_offer: Optional[str] = None
 
 
 class GenerationStep(BaseModel):

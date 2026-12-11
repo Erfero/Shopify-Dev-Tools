@@ -416,14 +416,18 @@ def apply_generated_texts(
     return_policy_days: str = "30",
     store_email: str = "",
     product_name: str = "",
+    marketing_offer: str = "",
+    marketing_angles: str = "",
 ) -> set[str]:
-    """Apply all generated texts to theme files. Returns set of modified rel-paths."""
+    """Apply all generated texts to theme files. Returns set of modified rel-paths.
+    marketing_offer / marketing_angles: the seller's offers, for Elite's pack."""
     from app.services.theme.elite_structure import is_elite
     if is_elite(structure.extract_dir):
         from app.services.theme.elite_modifier import apply_elite_texts
         return apply_elite_texts(
             structure, all_results, language=language, store_name=store_name, store_email=store_email,
             delivery_delay=delivery_delay, return_policy_days=return_policy_days, product_name=product_name,
+            marketing_offer=marketing_offer or "", marketing_angles=marketing_angles or "",
         )
 
     modified: set[str] = set()

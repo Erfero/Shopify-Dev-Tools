@@ -1,0 +1,46 @@
+{%- comment -%}
+  Benefits with icons under the product title, added by the theme tool. Param: block
+  Up to 6 benefits; each one has an icon from the list (snippet elite-icon) or the seller's own icon picture.
+{%- endcomment -%}
+{%- liquid
+  assign b = block.settings
+  assign alignment = b.alignment | default: 'center'
+  assign icon_style = b.icon_style | default: 'circle'
+-%}
+<div
+  class="ebn ebn--{{ alignment }} ebn--{{ icon_style }}"
+  style="
+    --ebn-icon: {{ b.icon_size | default: 20 }}px;
+    --ebn-text-size: {{ b.text_size | default: 17 }}px;
+    --ebn-space: {{ b.margin_top | default: 24 }}px;
+    {%- if b.icon_color != blank %}--ebn-color: {{ b.icon_color }};{% endif -%}
+    {%- if b.icon_bg != blank %}--ebn-bg: {{ b.icon_bg }};{% endif -%}
+    {%- if b.text_color != blank %}--ebn-text: {{ b.text_color }};{% endif -%}
+  "
+  {{ block.shopify_attributes }}
+>
+  <ul class="ebn__list" role="list">
+    {%- for i in (1..6) -%}
+      {%- liquid
+        assign key = 'benefit_' | append: i
+        assign text = b[key]
+        assign key = 'icon_' | append: i
+        assign icon = b[key] | default: 'check'
+        assign key = 'image_' | append: i
+        assign image = b[key]
+      -%}
+      {%- if text != blank -%}
+        <li class="ebn__item">
+          <span class="ebn__icon{% if image != blank %} ebn__icon--image{% endif %}">
+            {%- if image != blank -%}
+              {{ image | image_url: width: 120 | image_tag: loading: 'lazy', alt: '', widths: '60, 120' }}
+            {%- else -%}
+              {%- render 'elite-icon', name: icon -%}
+            {%- endif -%}
+          </span>
+          <span class="ebn__text">{{ text }}</span>
+        </li>
+      {%- endif -%}
+    {%- endfor -%}
+  </ul>
+</div>

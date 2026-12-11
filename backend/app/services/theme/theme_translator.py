@@ -369,7 +369,7 @@ async def localize_delay(delay: str, lang: str) -> str:
 # ── Generated data (before it is shown in the preview) ─────────────────────────
 
 # Not shown to visitors, or replaced by fixed translations
-_SKIPPED_KEYS = {"year", "name", "rating", "colors", "color_schemes", "style"}  # style: the pack's look, a keyword
+_SKIPPED_KEYS = {"year", "name", "rating", "colors", "color_schemes", "style", "icon"}  # style: the pack's look, icon: an icon name, keywords
 
 
 def _walk_strings(node, path=()):

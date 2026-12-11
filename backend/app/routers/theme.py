@@ -83,6 +83,7 @@ def _save_session_meta(session_id: str, session: dict) -> None:
         "delivery_delay": session.get("delivery_delay", "3-5 jours ouvrés"),
         "return_policy_days": session.get("return_policy_days", "30"),
         "marketing_angles": session.get("marketing_angles"),
+        "marketing_offer": session.get("marketing_offer"),
         "market_brief": session.get("market_brief"),
         "needs_how_to": session.get("needs_how_to"),
         "translations": session.get("translations"),
@@ -109,6 +110,7 @@ def _save_session_meta(session_id: str, session: dict) -> None:
         "delivery_delay": meta["delivery_delay"],
         "return_policy_days": meta["return_policy_days"],
         "marketing_angles": meta["marketing_angles"],
+        "marketing_offer": meta["marketing_offer"],
         "market_brief": meta["market_brief"],
         "needs_how_to": meta["needs_how_to"],
         "translations": meta["translations"],
@@ -201,6 +203,7 @@ async def _restore_session(session_id: str) -> dict | None:
             "delivery_delay": meta.get("delivery_delay", "3-5 jours ouvrés"),
             "return_policy_days": meta.get("return_policy_days", "30"),
             "marketing_angles": meta.get("marketing_angles"),
+            "marketing_offer": meta.get("marketing_offer"),
             "market_brief": meta.get("market_brief"),
             "needs_how_to": meta.get("needs_how_to"),
             "translations": meta.get("translations"),
@@ -240,6 +243,7 @@ async def _restore_session(session_id: str) -> dict | None:
         "delivery_delay": meta.get("delivery_delay", "3-5 jours ouvrés"),
         "return_policy_days": meta.get("return_policy_days", "30"),
         "marketing_angles": meta.get("marketing_angles"),
+        "marketing_offer": meta.get("marketing_offer"),
         "market_brief": meta.get("market_brief"),
         "needs_how_to": meta.get("needs_how_to"),
         "translations": meta.get("translations"),
@@ -381,6 +385,7 @@ async def generate_theme(
     return_policy_days: str = Form("30"),
     product_images: list[UploadFile] = File(default=[]),
     marketing_angles: Optional[str] = Form(None),
+    marketing_offer: Optional[str] = Form(None),
 ):
     """Generate all texts via AI. Returns SSE stream with generation progress."""
     session = await _get_session(session_id)
@@ -412,6 +417,7 @@ async def generate_theme(
     session["delivery_delay"] = delivery_delay
     session["return_policy_days"] = return_policy_days
     session["marketing_angles"] = marketing_angles
+    session["marketing_offer"] = marketing_offer
 
     if len(product_images) > _MAX_IMAGES:
         raise HTTPException(
@@ -466,6 +472,7 @@ async def generate_theme(
             delivery_delay=delay,
             return_policy_days=return_policy_days,
             marketing_angles=marketing_angles,
+            marketing_offer=marketing_offer,
         ):
             if step_id == "profile":
                 session["needs_how_to"] = data["needs_how_to"]
@@ -625,6 +632,7 @@ async def apply_theme(
             structure, all_results, language=language, target_gender=target_gender, store_name=store_name,
             delivery_delay=delivery_delay, return_policy_days=return_policy_days,
             store_email=session.get("store_email", ""), product_name=(session.get("product_names") or [""])[0],
+            marketing_offer=session.get("marketing_offer") or "", marketing_angles=session.get("marketing_angles") or "",
         )
 
         # Texts the generator does not cover, translated during the Generate step
@@ -859,6 +867,7 @@ async def regenerate_section(
     )
     return_policy_days = meta.get("return_policy_days") or session.get("return_policy_days", "30")
     marketing_angles = meta.get("marketing_angles") or session.get("marketing_angles")
+    marketing_offer = meta.get("marketing_offer") or session.get("marketing_offer")
     market_brief = meta.get("market_brief") or session.get("market_brief")
     how_to = session.get("needs_how_to")
     home_spec_titles = spec_titles((session.get("generated_texts") or {}).get("homepage") or {})
@@ -888,6 +897,7 @@ async def regenerate_section(
             delivery_delay=delivery_delay,
             return_policy_days=return_policy_days,
             marketing_angles=marketing_angles,
+            marketing_offer=marketing_offer,
             market_brief=market_brief,
             how_to=how_to,
             home_spec_titles=home_spec_titles,

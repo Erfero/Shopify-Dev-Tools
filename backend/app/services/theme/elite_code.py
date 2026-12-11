@@ -5,17 +5,21 @@ Added files (theme_reference/elite):
 - sections/elite-reviews.liquid       reviews in a grid (3 per row on computers, 2 on phones), a picture each
 - snippets/elite-bundle.liquid        pack offers above the buy button (3 looks), assets elite-bundle.css/.js
 - snippets/elite-payment-icons.liquid payment icons (under the buy button and under the checkout button)
+- snippets/elite-benefits.liquid      benefits with icons under the product title; snippets/elite-icon.liquid its icons
 - assets/elite-custom.css             centred texts, bigger pictures, spacing of the product blocks...
 
 Changes to Elite's files, each found by a piece of Elite's code and skipped (with a warning) when the
 theme's code differs:
-- main-product, featured-product: the "elite_bundle" and "elite_payment" blocks
+- main-product, featured-product: the "elite_benefits" (benefits with icons), "elite_bundle" and "elite_payment"
+  blocks
 - header: "show search" and "show account" switches
 - cart drawer and cart page: the payment icons under the checkout button
 - the 3 short reviews: the first letter of the name when there is no picture
 - home review sections, FAQ with picture: the product's photos until the seller adds their own
 - countdown: the section hides itself when the offer has ended; the button leads to the products
 - logo strip: logos up to 120 px high
+- reveal on scroll (Elite Lumen): titles, pictures and cards appear as soon as they come near the screen and are
+  never left hidden in a row that scrolls sideways
 
 Every change is marked, so running it twice changes nothing.
 """
@@ -50,13 +54,15 @@ def _option_settings(i: int) -> list[dict]:
          "min": 0, "max": 10, "step": 1, "default": i},
         {"type": "text", "id": f"option_{i}_title", "label": "Titre"},
         {"type": "text", "id": f"option_{i}_subtitle", "label": "Sous-titre"},
-        {"type": "text", "id": f"option_{i}_tag", "label": "Étiquette à côté du titre"},
-        {"type": "text", "id": f"option_{i}_ribbon", "label": "Bandeau au-dessus de l'offre"},
+        {"type": "text", "id": f"option_{i}_tag", "label": "Étiquette à côté du titre (ex. -{saved_percentage})"},
+        {"type": "text", "id": f"option_{i}_ribbon", "label": "Badge (ex. LE PLUS POPULAIRE)"},
+        {"type": "image_picker", "id": f"option_{i}_image", "label": "Image de l'offre (à la place du rond)"},
         {"type": "range", "id": f"option_{i}_discount", "label": "Réduction sur le total",
          "min": 0, "max": 90, "step": 1, "unit": "%", "default": 0},
+        {"type": "text", "id": f"option_{i}_amount_off", "label": "Réduction en montant sur le total (ex. 10)"},
         {"type": "range", "id": f"option_{i}_free", "label": "Articles offerts",
          "min": 0, "max": 5, "step": 1, "default": 0},
-        {"type": "image_picker", "id": f"option_{i}_image", "label": "Image (sinon la photo du produit)"},
+        {"type": "text", "id": f"option_{i}_price", "label": "Prix fixe de l'offre (ex. 79,90), vide = calculé"},
         {"type": "product", "id": f"option_{i}_gift", "label": "Cadeau ajouté au panier"},
         {"type": "text", "id": f"option_{i}_gift_label", "label": "Texte du cadeau"},
         {"type": "checkbox", "id": f"option_{i}_free_shipping", "label": "Ligne « livraison offerte »",
@@ -64,32 +70,149 @@ def _option_settings(i: int) -> list[dict]:
     ]
 
 
+def _color(setting_id: str, label: str) -> dict:
+    return {"type": "color", "id": setting_id, "label": label}
+
+
+def _size(setting_id: str, label: str, low: int, high: int, default: int) -> dict:
+    return {"type": "range", "id": setting_id, "label": label, "min": low, "max": high, "step": 1, "unit": "px",
+            "default": default}
+
+
+# The settings of the bundle apps (Kaching Bundles): per offer a title, subtitle, label, badge, image, its price
+# (percentage, amount, free items or fixed price), a gift and free shipping; for the block the layout, the
+# prices per item, the badges' look, a countdown, every colour and size.
 BUNDLE_BLOCK = {
     "type": "elite_bundle",
     "name": "Pack (offres)",
     "limit": 1,
     "settings": [
-        {"type": "paragraph", "content": "Les prix affichés sont ceux du produit avec la réduction de chaque offre. "
-                                         "Créez la même réduction dans Shopify (Réductions > Réduction automatique) "
-                                         "pour que le panier l'applique."},
+        {"type": "paragraph", "content": "Prix d'une offre : réduction en %, réduction en montant, articles offerts "
+                                         "ou prix fixe. Créez la même réduction dans Shopify (Réductions > Réduction "
+                                         "automatique) pour que le panier l'applique. Les textes peuvent afficher : "
+                                         "{saved_total}, {saved_percentage}, {saved_amount}, {new_total}, "
+                                         "{new_price}, {original_total}, {original_price}, {quantity}, "
+                                         "{buy_quantity}, {get_quantity}, {product}."},
         {"type": "select", "id": "layout", "label": "Style", "default": "classic", "options": [
             {"value": "classic", "label": "Classique"},
             {"value": "images", "label": "Avec images"},
             {"value": "gifts", "label": "Avec cadeaux"},
         ]},
+        {"type": "select", "id": "direction", "label": "Disposition des offres", "default": "vertical", "options": [
+            {"value": "vertical", "label": "Les unes sous les autres"},
+            {"value": "horizontal", "label": "Côte à côte"},
+        ]},
         {"type": "text", "id": "headline", "label": "Titre au-dessus des offres"},
         {"type": "select", "id": "preselected", "label": "Offre choisie au départ", "default": "2", "options": [
             {"value": "1", "label": "Offre 1"}, {"value": "2", "label": "Offre 2"}, {"value": "3", "label": "Offre 3"},
         ]},
-        {"type": "checkbox", "id": "show_price_in_button", "label": "Prix du pack dans le bouton d'ajout",
+        {"type": "checkbox", "id": "variants_per_item", "label": "Une variante au choix pour chaque article",
          "default": True},
         {"type": "text", "id": "shipping_label", "label": "Texte de la livraison offerte", "default": "Livraison offerte"},
+        {"type": "header", "content": "Prix"},
+        {"type": "select", "id": "price_display", "label": "Prix affiché", "default": "total", "options": [
+            {"value": "total", "label": "Prix total de l'offre"},
+            {"value": "unit", "label": "Prix par article"},
+            {"value": "both", "label": "Prix par article et prix total"},
+        ]},
+        {"type": "text", "id": "unit_label", "label": "Texte après le prix par article", "default": "/ pièce"},
+        {"type": "checkbox", "id": "hide_compare", "label": "Cacher le prix barré", "default": False},
+        {"type": "checkbox", "id": "show_price_in_button", "label": "Prix du pack dans le bouton d'ajout",
+         "default": True},
+        {"type": "checkbox", "id": "update_theme_price", "label": "Le prix du produit suit l'offre choisie",
+         "default": False},
+        {"type": "header", "content": "Badges"},
+        {"type": "select", "id": "badge_style", "label": "Style des badges", "default": "corner", "options": [
+            {"value": "corner", "label": "Étiquette en haut à droite"},
+            {"value": "left", "label": "Étiquette en haut à gauche"},
+            {"value": "band", "label": "Bandeau sur toute la largeur"},
+        ]},
+        {"type": "header", "content": "Compte à rebours"},
+        {"type": "checkbox", "id": "timer_enabled", "label": "Afficher un compte à rebours au-dessus des offres",
+         "default": False},
+        {"type": "text", "id": "timer_end", "label": "Fin de l'offre (ex. 2026-12-31 23:59)"},
+        {"type": "text", "id": "timer_title", "label": "Texte ({timer} = temps restant)",
+         "default": "L'offre se termine dans {timer}"},
         *[setting for i in (1, 2, 3) for setting in _option_settings(i)],
         {"type": "header", "content": "Couleurs"},
-        {"type": "color", "id": "accent_color", "label": "Couleur de l'offre choisie"},
-        {"type": "color", "id": "accent_text_color", "label": "Texte sur cette couleur"},
-        {"type": "color", "id": "card_color", "label": "Fond des offres"},
-        {"type": "color", "id": "selected_color", "label": "Fond de l'offre choisie"},
+        _color("accent_color", "Bordure et rond de l'offre choisie"),
+        _color("accent_text_color", "Texte sur cette couleur"),
+        _color("card_color", "Fond des offres"),
+        _color("selected_color", "Fond de l'offre choisie"),
+        _color("border_color", "Bordure des offres"),
+        _color("headline_color", "Titre au-dessus des offres"),
+        _color("title_color", "Titres des offres"),
+        _color("subtitle_color", "Sous-titres"),
+        _color("price_color", "Prix"),
+        _color("compare_color", "Prix barré"),
+        _color("label_bg", "Fond des étiquettes"),
+        _color("label_text", "Texte des étiquettes"),
+        _color("badge_bg", "Fond des badges"),
+        _color("badge_text", "Texte des badges"),
+        _color("gift_bg", "Fond du cadeau et de la livraison (offre choisie)"),
+        _color("gift_text", "Texte du cadeau et de la livraison (offre choisie)"),
+        _color("timer_bg", "Fond du compte à rebours"),
+        _color("timer_text", "Texte du compte à rebours"),
+        {"type": "header", "content": "Tailles"},
+        _size("headline_size", "Titre au-dessus des offres", 10, 30, 14),
+        _size("title_size", "Titres des offres", 12, 36, 20),
+        _size("subtitle_size", "Sous-titres et prix barrés", 10, 24, 15),
+        _size("price_size", "Prix", 12, 36, 20),
+        _size("label_size", "Étiquettes", 9, 20, 13),
+        _size("radius", "Arrondi des coins", 0, 30, 12),
+    ],
+}
+
+# Icons of the "Avantages avec icônes" block (snippets/elite-icon.liquid, Lucide icons, ISC licence)
+BENEFIT_ICONS = {
+    "check": "Coche", "star": "Étoile", "heart": "Cœur", "shield-check": "Bouclier (protection)",
+    "truck": "Camion (livraison)", "gift": "Cadeau", "leaf": "Feuille d'arbre (nature)", "sparkles": "Étincelles (nouveau)",
+    "zap": "Éclair (rapide, énergie)", "clock": "Horloge (temps)", "thumbs-up": "Pouce levé", "award": "Médaille (qualité)",
+    "package": "Colis", "rotate-ccw": "Flèche retour (retours)", "lock": "Cadenas (sécurité)",
+    "headphones": "Casque (service client)", "credit-card": "Carte bancaire", "monitor-off": "Écran barré (sans écran)",
+    "smartphone": "Téléphone", "gamepad-2": "Manette (jeu, télécommande)", "plane": "Avion", "send": "Avion en papier",
+    "sun": "Soleil (dehors, été)", "users": "Personnes (à plusieurs)", "baby": "Bébé (enfants)",
+    "battery-charging": "Batterie (recharge)", "recycle": "Recyclage", "droplet": "Goutte (eau)",
+    "feather": "Plume (léger)", "ruler": "Règle (taille)", "wrench": "Clé (montage facile)", "file": "Feuille de papier",
+    "hand-heart": "Main et cœur (soin)", "gauge": "Compteur (performance)", "trophy": "Trophée", "flag": "Drapeau",
+    "house": "Maison", "dumbbell": "Haltère (sport)", "moon": "Lune (sommeil)", "flame": "Flamme (chaleur)",
+    "snowflake": "Flocon (froid)", "paw-print": "Patte (animaux)", "scissors": "Ciseaux", "badge-percent": "Pourcentage (promo)",
+    "timer": "Chronomètre", "compass": "Boussole",
+}
+BENEFITS = 6
+
+
+def _benefit_settings(i: int) -> list[dict]:
+    return [
+        {"type": "header", "content": f"Avantage {i}"},
+        {"type": "text", "id": f"benefit_{i}", "label": "Texte (vide = caché)"},
+        {"type": "select", "id": f"icon_{i}", "label": "Icône", "default": "check",
+         "options": [{"value": name, "label": label} for name, label in BENEFIT_ICONS.items()]},
+        {"type": "image_picker", "id": f"image_{i}", "label": "Votre image d'icône (remplace l'icône)"},
+    ]
+
+
+BENEFITS_BLOCK = {
+    "type": "elite_benefits",
+    "name": "Avantages avec icônes",
+    "limit": 1,
+    "settings": [
+        {"type": "select", "id": "alignment", "label": "Alignement", "default": "center", "options": [
+            {"value": "center", "label": "Centré"}, {"value": "left", "label": "À gauche"},
+        ]},
+        {"type": "select", "id": "icon_style", "label": "Style des icônes", "default": "circle", "options": [
+            {"value": "circle", "label": "Icône dans un rond"}, {"value": "plain", "label": "Icône seule"},
+        ]},
+        {"type": "range", "id": "icon_size", "label": "Taille des icônes", "min": 14, "max": 40, "step": 1,
+         "unit": "px", "default": 20},
+        {"type": "range", "id": "text_size", "label": "Taille du texte", "min": 12, "max": 26, "step": 1,
+         "unit": "px", "default": 17},
+        {"type": "range", "id": "margin_top", "label": "Espace au-dessus", "min": 0, "max": 60, "step": 2,
+         "unit": "px", "default": 24},
+        {"type": "color", "id": "icon_color", "label": "Couleur des icônes"},
+        {"type": "color", "id": "icon_bg", "label": "Fond du rond"},
+        {"type": "color", "id": "text_color", "label": "Couleur du texte"},
+        *[setting for i in range(1, BENEFITS + 1) for setting in _benefit_settings(i)],
     ],
 }
 
@@ -104,7 +227,11 @@ PAYMENT_BLOCK = {
     ],
 }
 
-_PRODUCT_CASES = """{%- when 'elite_bundle' -%}
+_BENEFITS_CASE = """{%- when 'elite_benefits' -%}
+              {%- render 'elite-benefits', block: block -%}
+            """
+_TOOL_BLOCKS = (BENEFITS_BLOCK, BUNDLE_BLOCK, PAYMENT_BLOCK)
+_PRODUCT_CASES = _BENEFITS_CASE + """{%- when 'elite_bundle' -%}
               {%- render 'elite-bundle', block: block, product: product, product_form_id: product_form_id -%}
             {%- when 'elite_payment' -%}
               {%- liquid
@@ -138,24 +265,53 @@ def _with_schema(source: str, match: re.Match, schema: dict) -> str:
     return source[:match.start(2)] + "\n" + dumped + "\n" + source[match.end(2):]
 
 
-def _patch_product_section(path: Path) -> bool:
-    """main-product / featured-product: render and declare the pack and payment blocks."""
+def _patch_product_section(path: Path, benefits: bool = True) -> bool:
+    """main-product / featured-product: render and declare the tool's blocks (benefits with icons on the product
+    page only: featured-product would go over Shopify's Liquid complexity limit)."""
     if not path.exists():
         return False
     source = path.read_text(encoding="utf-8")
+    tool_blocks = _TOOL_BLOCKS if benefits else tuple(b for b in _TOOL_BLOCKS if b is not BENEFITS_BLOCK)
     if "'elite_bundle'" in source:
-        return False
+        return _update_blocks(path, source, tool_blocks)
     loop = re.search(r"\{%-?\s*for block in section\.blocks\s*-?%\}\s*\{%-?\s*case block\.type\s*-?%\}\s*", source)
     match, schema = _schema_of(source)
     if not loop or schema is None or not isinstance(schema.get("blocks"), list):
         logger.warning("Elite code: %s not recognised, pack and payment blocks not added", path.name)
         return False
-    source = source[:loop.end()] + _PRODUCT_CASES + source[loop.end():]
+    cases = _PRODUCT_CASES if benefits else _PRODUCT_CASES[len(_BENEFITS_CASE):]
+    source = source[:loop.end()] + cases + source[loop.end():]
     match, schema = _schema_of(source)
     known = {b.get("type") for b in schema["blocks"]}
-    schema["blocks"] += [block for block in (BUNDLE_BLOCK, PAYMENT_BLOCK) if block["type"] not in known]
+    schema["blocks"] += [block for block in tool_blocks if block["type"] not in known]
     path.write_text(_with_schema(source, match, schema), encoding="utf-8")
     return True
+
+
+def _update_blocks(path: Path, source: str, tool_blocks: tuple) -> bool:
+    """A theme made by an older version of the tool (the seller's settings are kept): the tool's blocks get
+    their current settings, and the ones added since (benefits with icons) are added."""
+    changed = False
+    if BENEFITS_BLOCK in tool_blocks and "'elite_benefits'" not in source:
+        at = source.find("{%- when 'elite_bundle' -%}")
+        if at < 0:
+            logger.warning("Elite code: %s not recognised, benefits block not added", path.name)
+            return False
+        source = source[:at] + _BENEFITS_CASE + source[at:]
+        changed = True
+    match, schema = _schema_of(source)
+    if schema is None or not isinstance(schema.get("blocks"), list):
+        return False
+    latest = {block["type"]: block for block in tool_blocks}
+    blocks = [latest.get(block.get("type"), block) if isinstance(block, dict) else block for block in schema["blocks"]]
+    known = {block.get("type") for block in blocks if isinstance(block, dict)}
+    blocks += [block for block in tool_blocks if block["type"] not in known]
+    if blocks != schema["blocks"]:
+        schema["blocks"] = blocks
+        changed = True
+    if changed:
+        path.write_text(_with_schema(source, match, schema), encoding="utf-8")
+    return changed
 
 
 # ── Header, cart ───────────────────────────────────────────────────────────────
@@ -411,6 +567,62 @@ def _patch_layout(path: Path) -> bool:
     return True
 
 
+# ── Reveal on scroll (Elite Lumen's elite-motion.js) ──────────────────────────
+# Elite hides titles, pictures and cards until they are well inside the screen (12 % of them, 6 % above the
+# bottom), so a visitor sees empty places, and never shows the ones in a row that scrolls sideways (a review
+# carousel) until it is swiped. The fix: they appear as soon as they come near the screen, the ones of a
+# sideways row are never hidden, and a check at each scroll shows whatever is on the screen.
+_MOTION_MARK = "elite-tool: reveal fix"
+_MOTION_OBSERVER = "}, { threshold: 0.12, rootMargin: '0px 0px -6% 0px' });"
+_MOTION_ARM = "    if (!belowFold(el)) return; // never hide what the visitor already sees\n"
+_MOTION_HELPERS = """
+  /* """ + _MOTION_MARK + """: a row that scrolls sideways (carousel, slider) is never hidden */
+  function inRow(el) {
+    if (el.closest('slider-component, .slider, [class*="slider"], [class*="carousel"], [class*="swiper"], .splide, .flickity-viewport')) return true;
+    for (var p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+      var x = getComputedStyle(p).overflowX;
+      if ((x === 'auto' || x === 'scroll') && p.scrollWidth > p.clientWidth + 1) return true;
+    }
+    var r = el.getBoundingClientRect();
+    return r.left >= window.innerWidth || r.right <= 0;
+  }
+  function showOnScreen() {
+    document.querySelectorAll('[data-lmn]:not(.lmn-in)').forEach(function (el) {
+      var r = el.getBoundingClientRect();
+      if (r.top < window.innerHeight * 1.1 && r.bottom > -50) {
+        el.classList.add('lmn-in');
+        io.unobserve(el);
+        setTimeout(function () { el.classList.add('lmn-done'); }, 2200);
+      }
+    });
+  }
+  var shown = false;
+  window.addEventListener('scroll', function () {
+    if (shown) return;
+    shown = true;
+    requestAnimationFrame(function () { showOnScreen(); shown = false; });
+  }, { passive: true });
+"""
+
+
+def _patch_motion(path: Path) -> bool:
+    """elite-motion.js (Elite Lumen): what the seller shows is never left hidden (see _MOTION_MARK)."""
+    if not path.exists():
+        return False
+    source = path.read_text(encoding="utf-8")
+    if _MOTION_MARK in source:
+        return False
+    if _MOTION_OBSERVER not in source or _MOTION_ARM not in source:
+        logger.warning("Elite code: elite-motion.js not recognised, reveal fix not added")
+        return False
+    source = source.replace(_MOTION_OBSERVER, "}, { threshold: 0, rootMargin: '0px 0px 10% 0px' }); // " + _MOTION_MARK)
+    source = source.replace(_MOTION_ARM, _MOTION_ARM + "    if (inRow(el)) return; // " + _MOTION_MARK + "\n")
+    anchor = "  function belowFold(el) {"
+    source = source.replace(anchor, _MOTION_HELPERS.lstrip("\n") + "\n" + anchor, 1)
+    path.write_text(source, encoding="utf-8")
+    return True
+
+
 def install_elite_code(ed: Path) -> set[str]:
     """Add the tool's sections, blocks and fixes to an Elite theme. Returns the files written."""
     written: set[str] = set()
@@ -424,7 +636,7 @@ def install_elite_code(ed: Path) -> set[str]:
     patches = {
         "layout/theme.liquid": _patch_layout,
         "sections/main-product.liquid": _patch_product_section,
-        "sections/featured-product.liquid": _patch_product_section,
+        "sections/featured-product.liquid": lambda path: _patch_product_section(path, benefits=False),
         "sections/header.liquid": _patch_header,
         "snippets/cart-drawer.liquid": _patch_cart_drawer,
         "sections/main-cart-footer.liquid": _patch_cart_page,
@@ -434,6 +646,7 @@ def install_elite_code(ed: Path) -> set[str]:
         "sections/faq-collapsible.liquid": _patch_faq_image,
         "sections/countdown-section.liquid": _patch_countdown,
         "sections/logo-marquee.liquid": _patch_logo_size,
+        "assets/elite-motion.js": _patch_motion,
     }
     for rel, patch in patches.items():
         try:

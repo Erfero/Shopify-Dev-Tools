@@ -1,37 +1,99 @@
 {%- comment -%}
-  Pack (quantity offers), added by the theme tool.
+  Pack (quantity offers), added by the theme tool, with the settings of the bundle apps (Kaching Bundles).
   Params: block, product, product_form_id
   Each offer adds N units of the product (and its free gift) to the cart through the product form.
-  The prices shown are the product's own prices with the offer's discount: create the matching
-  automatic discount in Shopify (Discounts) so that the cart and the checkout apply it.
+  The price of an offer is the product's price with the offer's discount (percentage, amount, free items) or the
+  offer's fixed price: create the matching automatic discount in Shopify (Discounts) so that the cart and the
+  checkout apply it.
+  Texts can show the offer's figures, written between braces ({saved_percentage}; Shopify keeps double braces for its dynamic sources): saved_total, saved_percentage, saved_amount,
+  new_total, new_price, original_total, original_price, quantity, buy_quantity, get_quantity, product.
+  A text that shows a saving is hidden when the offer saves nothing.
 {%- endcomment -%}
 {%- liquid
   assign b = block.settings
   assign current = product.selected_or_first_available_variant
   assign layout = b.layout | default: 'classic'
+  assign direction = b.direction | default: 'vertical'
+  assign badge_style = b.badge_style | default: 'corner'
+  assign price_display = b.price_display | default: 'total'
   assign preselected = b.preselected | plus: 0
   assign unit_price = current.price
   assign unit_compare = current.compare_at_price | default: 0
   if unit_compare < unit_price
     assign unit_compare = unit_price
   endif
+  assign ob = '{'
+  assign cb = '}'
+  assign saved_token = ob | append: 'saved'
+  assign pct_suffix = '%'
+  if request.locale.iso_code contains 'fr'
+    assign pct_suffix = ' %'
+  endif
+  assign names = 'saved_total,saved_percentage,saved_amount,new_total,new_price,original_total,original_price,quantity,buy_quantity,get_quantity,product' | split: ','
+  assign variants_per_item = true
+  if b.variants_per_item == false
+    assign variants_per_item = false
+  endif
 -%}
 {{ 'elite-bundle.css' | asset_url | stylesheet_tag }}
 <elite-bundle
-  class="eb eb--{{ layout }}"
+  class="eb eb--{{ layout }} eb--{{ direction }} eb--badge-{{ badge_style }}{% if b.hide_compare %} eb--no-compare{% endif %}"
   data-form="{{ product_form_id }}"
   data-money="{{ shop.money_format | escape }}"
   data-button-price="{{ b.show_price_in_button }}"
+  data-theme-price="{{ b.update_theme_price }}"
+  data-price-display="{{ price_display }}"
+  data-pct="{{ pct_suffix }}"
+  data-product="{{ product.title | escape }}"
   style="
     {%- if b.accent_color != blank %}--eb-accent: {{ b.accent_color }};{% endif -%}
     {%- if b.accent_text_color != blank %}--eb-accent-text: {{ b.accent_text_color }};{% endif -%}
     {%- if b.card_color != blank %}--eb-card: {{ b.card_color }};{% endif -%}
     {%- if b.selected_color != blank %}--eb-selected: {{ b.selected_color }};{% endif -%}
+    {%- if b.border_color != blank %}--eb-border: {{ b.border_color }};{% endif -%}
+    {%- if b.headline_color != blank %}--eb-headline: {{ b.headline_color }};{% endif -%}
+    {%- if b.title_color != blank %}--eb-title: {{ b.title_color }};{% endif -%}
+    {%- if b.subtitle_color != blank %}--eb-subtitle: {{ b.subtitle_color }};{% endif -%}
+    {%- if b.price_color != blank %}--eb-price: {{ b.price_color }};{% endif -%}
+    {%- if b.compare_color != blank %}--eb-compare: {{ b.compare_color }};{% endif -%}
+    {%- if b.label_bg != blank %}--eb-label-bg: {{ b.label_bg }};{% endif -%}
+    {%- if b.label_text != blank %}--eb-label-text: {{ b.label_text }};{% endif -%}
+    {%- if b.badge_bg != blank %}--eb-badge-bg: {{ b.badge_bg }};{% endif -%}
+    {%- if b.badge_text != blank %}--eb-badge-text: {{ b.badge_text }};{% endif -%}
+    {%- if b.gift_bg != blank %}--eb-gift-bg: {{ b.gift_bg }};{% endif -%}
+    {%- if b.gift_text != blank %}--eb-gift-text: {{ b.gift_text }};{% endif -%}
+    {%- if b.timer_bg != blank %}--eb-timer-bg: {{ b.timer_bg }};{% endif -%}
+    {%- if b.timer_text != blank %}--eb-timer-text: {{ b.timer_text }};{% endif -%}
+    {%- if b.headline_size != blank %}--eb-headline-size: {{ b.headline_size }}px;{% endif -%}
+    {%- if b.title_size != blank %}--eb-title-size: {{ b.title_size }}px;{% endif -%}
+    {%- if b.subtitle_size != blank %}--eb-subtitle-size: {{ b.subtitle_size }}px;{% endif -%}
+    {%- if b.price_size != blank %}--eb-price-size: {{ b.price_size }}px;{% endif -%}
+    {%- if b.label_size != blank %}--eb-label-size: {{ b.label_size }}px;{% endif -%}
+    {%- if b.radius != blank %}--eb-radius: {{ b.radius }}px;{% endif -%}
   "
   {{ block.shopify_attributes }}
 >
   {%- if b.headline != blank -%}
     <p class="eb__headline"><span>{{ b.headline }}</span></p>
+  {%- endif -%}
+  {%- if b.timer_enabled and b.timer_end != blank -%}
+    {%- liquid
+      assign timer_end = b.timer_end | date: '%s' | plus: 0
+      assign now = 'now' | date: '%s' | plus: 0
+      assign timer_token = ob | append: 'timer' | append: cb
+      assign timer_title = b.timer_title
+      if timer_title == blank
+        assign timer_title = timer_token
+      endif
+      assign timer_parts = timer_title | split: timer_token
+    -%}
+    {%- if timer_end > now -%}
+      <p class="eb__timer" data-eb-timer data-end="{{ timer_end }}">
+        <span>{{ timer_parts[0] }}</span>
+        <strong class="eb__timer-left" data-eb-left></strong>
+        <span>{{ timer_parts[1] }}</span>
+      </p>
+    {%- endif -%}
   {%- endif -%}
   <div class="eb__options" role="radiogroup">
     {%- for i in (1..3) -%}
@@ -44,25 +106,94 @@
         if free >= qty
           assign free = qty | minus: 1
         endif
+        if free < 0
+          assign free = 0
+        endif
         assign key = prefix | append: 'discount'
         assign discount = b[key] | plus: 0
         assign paid = qty | minus: free
         assign kept = 100 | minus: discount
         assign total = unit_price | times: paid | times: kept | divided_by: 100
         assign compare = unit_compare | times: qty
+        assign key = prefix | append: 'amount_off'
+        assign off = b[key] | strip | replace: ',', '.' | remove: '€' | remove: '$' | remove: '£' | remove: ' ' | times: 100 | round
+        if off > 0
+          assign total = total | minus: off
+          if total < 0
+            assign total = 0
+          endif
+        endif
+        assign key = prefix | append: 'price'
+        assign fixed = b[key] | strip | replace: ',', '.' | remove: '€' | remove: '$' | remove: '£' | remove: ' ' | times: 100 | round
+        if fixed > 0
+          assign total = fixed
+        endif
+        assign saved = compare | minus: total
+        if saved < 0
+          assign saved = 0
+        endif
+        assign saved_pct = 0
+        if compare > 0
+          assign saved_pct = saved | times: 100 | divided_by: compare
+        endif
+        assign safe_qty = qty
+        if safe_qty < 1
+          assign safe_qty = 1
+        endif
+        assign new_price = total | divided_by: safe_qty
+        assign saved_one = saved | divided_by: safe_qty
+        assign m_saved = saved | money
+        assign m_saved_one = saved_one | money
+        assign m_total = total | money
+        assign m_new_price = new_price | money
+        assign m_compare = compare | money
+        assign m_unit_compare = unit_compare | money
+        assign values = m_saved | append: '§§' | append: saved_pct | append: pct_suffix | append: '§§' | append: m_saved_one
+        assign values = values | append: '§§' | append: m_total | append: '§§' | append: m_new_price
+        assign values = values | append: '§§' | append: m_compare | append: '§§' | append: m_unit_compare
+        assign values = values | append: '§§' | append: qty | append: '§§' | append: paid | append: '§§' | append: free
+        assign values = values | append: '§§' | append: product.title | split: '§§'
+
         assign key = prefix | append: 'title'
-        assign title = b[key]
-        if title == blank
-          assign title = qty | append: ' x ' | append: product.title
+        assign title_tpl = b[key]
+        if title_tpl == blank
+          assign title_tpl = qty | append: ' x ' | append: product.title
         endif
         assign key = prefix | append: 'subtitle'
-        assign subtitle = b[key]
+        assign subtitle_tpl = b[key]
         assign key = prefix | append: 'tag'
-        assign tag = b[key]
+        assign tag_tpl = b[key]
         assign key = prefix | append: 'ribbon'
-        assign ribbon = b[key]
+        assign ribbon_tpl = b[key]
+        assign title = title_tpl
+        assign subtitle = subtitle_tpl
+        assign tag = tag_tpl
+        assign ribbon = ribbon_tpl
+        for name in names
+          assign token = ob | append: name | append: cb
+          assign value = values[forloop.index0]
+          assign title = title | replace: token, value
+          assign subtitle = subtitle | replace: token, value
+          assign tag = tag | replace: token, value
+          assign ribbon = ribbon | replace: token, value
+        endfor
+        if saved <= 0
+          if subtitle_tpl contains saved_token
+            assign subtitle = ''
+          endif
+          if tag_tpl contains saved_token
+            assign tag = ''
+          endif
+          if ribbon_tpl contains saved_token
+            assign ribbon = ''
+          endif
+        endif
+
         assign key = prefix | append: 'image'
-        assign image = b[key] | default: product.featured_image
+        assign image = b[key]
+        if image == blank and layout != 'classic'
+          assign image = product.featured_image
+        endif
         assign key = prefix | append: 'gift'
         assign gift = b[key]
         assign key = prefix | append: 'gift_label'
@@ -77,14 +208,22 @@
         if i == preselected
           assign selected = true
         endif
+        assign shown_price = total
+        assign shown_compare = compare
+        if price_display != 'total'
+          assign shown_price = new_price
+          assign shown_compare = unit_compare
+        endif
       -%}
       {%- if qty > 0 -%}
       <div
-        class="eb__option{% if selected %} is-selected{% endif %}{% if ribbon != blank %} has-ribbon{% endif %}"
+        class="eb__option{% if selected %} is-selected{% endif %}{% if ribbon != blank %} has-ribbon{% endif %}{% if image != blank %} has-media{% endif %}"
         data-option
         data-qty="{{ qty }}"
         data-free="{{ free }}"
         data-discount="{{ discount }}"
+        data-off="{{ off }}"
+        data-fixed="{{ fixed }}"
       >
         <input
           class="eb__radio"
@@ -96,31 +235,37 @@
             checked
           {% endif %}
         >
-        {%- if ribbon != blank -%}
-          <span class="eb__ribbon">{{ ribbon }}</span>
-        {%- endif -%}
+        <span class="eb__ribbon" data-tpl="{{ ribbon_tpl | escape }}"{% if ribbon == blank %} hidden{% endif %}>{{ ribbon }}</span>
         <label class="eb__main" for="eb-{{ block.id }}-{{ i }}">
-          {%- if layout == 'classic' -%}
-            <span class="eb__dot" aria-hidden="true"></span>
-          {%- elsif image != blank -%}
+          {%- if image != blank -%}
             <span class="eb__media">
               {{ image | image_url: width: 200 | image_tag: loading: 'lazy', alt: title, widths: '100, 200' }}
               {%- if qty > 1 -%}<span class="eb__count">x{{ qty }}</span>{%- endif -%}
             </span>
+          {%- else -%}
+            <span class="eb__dot" aria-hidden="true"></span>
           {%- endif -%}
           <span class="eb__body">
             <span class="eb__title-row">
-              <span class="eb__title">{{ title }}</span>
-              {%- if tag != blank -%}<span class="eb__tag">{{ tag }}</span>{%- endif -%}
+              <span class="eb__title" data-tpl="{{ title_tpl | escape }}">{{ title }}</span>
+              <span class="eb__tag" data-tpl="{{ tag_tpl | escape }}"{% if tag == blank %} hidden{% endif %}>{{ tag }}</span>
             </span>
-            {%- if subtitle != blank -%}<span class="eb__subtitle">{{ subtitle }}</span>{%- endif -%}
+            <span class="eb__subtitle" data-tpl="{{ subtitle_tpl | escape }}"{% if subtitle == blank %} hidden{% endif %}>{{ subtitle }}</span>
           </span>
           <span class="eb__prices">
-            <span class="eb__price" data-price>{{ total | money }}</span>
-            <s class="eb__compare" data-compare{% if compare <= total %} hidden{% endif %}>{{ compare | money }}</s>
+            <span class="eb__price">
+              <span data-price>{{ shown_price | money }}</span>
+              {%- if price_display != 'total' and b.unit_label != blank -%}
+                <span class="eb__unit">{{ b.unit_label }}</span>
+              {%- endif -%}
+            </span>
+            <s class="eb__compare" data-compare{% if shown_compare <= shown_price %} hidden{% endif %}>{{ shown_compare | money }}</s>
+            {%- if price_display == 'both' and qty > 1 -%}
+              <span class="eb__total" data-total>{{ total | money }}</span>
+            {%- endif -%}
           </span>
         </label>
-        {%- if product.has_only_default_variant == false and qty > 1 -%}
+        {%- if variants_per_item and product.has_only_default_variant == false and qty > 1 -%}
           <div class="eb__variants" data-variants>
             {%- for n in (1..qty) -%}
               <div class="eb__variant">

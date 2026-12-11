@@ -264,15 +264,35 @@ def _with_seller_notes(system_prompt: str, user_prompt: str, context: dict) -> t
 _ELISION = re.compile(r"\b([CDJLMNSTcdjlmnst]|[Qq]u|[Jj]usqu|[Ll]orsqu|[Pp]uisqu)(['’])\s+(?=[A-Za-zÀ-ÖØ-öø-ÿ])")
 
 
-def join_elisions(node):
-    """The generated texts with French elisions joined to their word, keys and other values unchanged."""
+def _map_strings(node, fn):
+    """The same data with `fn` applied to every string; keys and other values unchanged."""
     if isinstance(node, str):
-        return _ELISION.sub(r"\1\2", node)
+        return fn(node)
     if isinstance(node, list):
-        return [join_elisions(x) for x in node]
+        return [_map_strings(x, fn) for x in node]
     if isinstance(node, dict):
-        return {k: join_elisions(v) for k, v in node.items()}
+        return {k: _map_strings(v, fn) for k, v in node.items()}
     return node
+
+
+def join_elisions(node):
+    """The generated texts with French elisions joined to their word."""
+    return _map_strings(node, lambda text: _ELISION.sub(r"\1\2", text))
+
+
+# A figure followed by the word for "percent" ("-25 POR CIENTO", seen from the real model in Spanish) gets the
+# % sign, as the pack's badges and the rest of the theme write it
+_PERCENT_WORDS = {"fr": "pour cent", "es": "por ciento", "pt": "por cento", "it": "per cento", "de": "prozent",
+                  "nl": "procent", "en": "percent"}
+
+
+def percent_signs(node, lang: str):
+    word = _PERCENT_WORDS.get(lang)
+    if not word:
+        return node
+    pattern = re.compile(r"(\d)\s*" + r"\s+".join(word.split()) + r"\b", re.IGNORECASE)
+    sign = r"\1%" if lang == "en" else r"\1 %"
+    return _map_strings(node, lambda text: pattern.sub(sign, text))
 
 
 async def _generate_step(step_id: str, prompt_builder, context: dict, image_paths: list[Path] | None) -> dict:
@@ -293,6 +313,7 @@ async def _generate_step(step_id: str, prompt_builder, context: dict, image_path
         )
     if context.get("language") == "fr":
         result = join_elisions(result)
+    result = percent_signs(result, context.get("language", "fr"))
 
     # Read by theme_modifier to choose the title of the second product accordion
     if step_id == "product_page":

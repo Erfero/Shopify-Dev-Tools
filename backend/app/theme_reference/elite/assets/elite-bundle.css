@@ -1,0 +1,376 @@
+/* Pack (quantity offers), added by the theme tool. Three looks: classic, images, gifts. */
+.eb {
+  --eb-text: rgb(var(--color-base-text, 26, 26, 26));
+  --eb-accent: rgb(var(--color-base-accent-1, 17, 17, 17));
+  --eb-accent-text: #ffffff;
+  --eb-card: #f1f1f1;
+  --eb-selected: #ffffff;
+  --eb-muted: rgba(var(--color-base-text, 26, 26, 26), 0.62);
+  display: block;
+  color: var(--eb-text);
+  margin: 2.4rem 0 1.6rem;
+}
+.eb__headline {
+  display: flex;
+  align-items: center;
+  gap: 1.2rem;
+  margin: 0 0 1.6rem;
+  font-size: 1.4rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  text-align: center;
+}
+.eb__headline::before,
+.eb__headline::after {
+  content: '';
+  flex: 1;
+  height: 2px;
+  background: rgba(var(--color-base-text, 26, 26, 26), 0.25);
+}
+.eb__options {
+  display: grid;
+  gap: 1.6rem;
+}
+.eb__option {
+  position: relative;
+  border: 2px solid rgba(var(--color-base-text, 26, 26, 26), 0.28);
+  border-radius: 12px;
+  background: var(--eb-card);
+  cursor: pointer;
+  transition: border-color 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease;
+}
+.eb__option.has-ribbon {
+  margin-top: 0.8rem;
+}
+.eb__option.is-selected {
+  border: 3px solid var(--eb-accent);
+  background: var(--eb-selected);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.06);
+}
+.eb__radio {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+  pointer-events: none;
+}
+.eb__radio:focus-visible ~ .eb__main,
+.eb__radio:focus-visible + .eb__main {
+  outline: 2px solid var(--eb-accent);
+  outline-offset: 3px;
+}
+.eb__main {
+  display: flex;
+  align-items: center;
+  gap: 1.4rem;
+  padding: 1.6rem 1.8rem;
+  cursor: pointer;
+  text-align: left;
+}
+.eb__dot {
+  flex: 0 0 auto;
+  width: 2.6rem;
+  height: 2.6rem;
+  border: 2px solid rgba(var(--color-base-text, 26, 26, 26), 0.45);
+  border-radius: 50%;
+  background: #fff;
+  position: relative;
+}
+.eb__option.is-selected .eb__dot {
+  border-color: var(--eb-text);
+}
+.eb__option.is-selected .eb__dot::after {
+  content: '';
+  position: absolute;
+  inset: 4px;
+  border-radius: 50%;
+  background: var(--eb-text);
+}
+.eb__media {
+  position: relative;
+  flex: 0 0 auto;
+  width: 7.2rem;
+  height: 7.2rem;
+  border-radius: 10px;
+  overflow: hidden;
+  background: rgba(var(--color-base-text, 26, 26, 26), 0.05);
+}
+.eb__media img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.eb__count {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  padding: 0.1rem 0.6rem;
+  border-radius: 999px;
+  background: var(--eb-accent);
+  color: var(--eb-accent-text);
+  font-size: 1.2rem;
+  font-weight: 700;
+}
+.eb__body {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+.eb__title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem 1rem;
+}
+.eb__title {
+  font-size: 2rem;
+  line-height: 1.2;
+  font-weight: 800;
+}
+.eb__tag {
+  display: inline-block;
+  padding: 0.4rem 1rem;
+  border-radius: 8px;
+  background: var(--eb-accent);
+  color: var(--eb-accent-text);
+  font-size: 1.3rem;
+  line-height: 1.2;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+.eb__subtitle {
+  font-size: 1.5rem;
+  line-height: 1.35;
+  color: var(--eb-muted);
+}
+.eb__prices {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  text-align: right;
+}
+.eb__price {
+  font-size: 2rem;
+  font-weight: 800;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.eb__compare {
+  font-size: 1.5rem;
+  color: var(--eb-muted);
+  white-space: nowrap;
+}
+.eb__compare[hidden] {
+  display: none;
+}
+.eb__ribbon {
+  position: absolute;
+  top: -1.4rem;
+  right: 2rem;
+  z-index: 1;
+  padding: 0.5rem 1.4rem;
+  background: var(--eb-text);
+  color: #fff;
+  font-size: 1.2rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  line-height: 1.2;
+  text-transform: uppercase;
+  clip-path: polygon(0.9rem 0, 100% 0, 100% 100%, 0 100%, 0 0.9rem);
+}
+.eb__variants {
+  display: none;
+  flex-wrap: wrap;
+  gap: 0.8rem 1.2rem;
+  padding: 0 1.8rem 1.6rem;
+}
+.eb__option.is-selected .eb__variants {
+  display: flex;
+}
+.eb__variant {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+.eb__variant-number {
+  font-size: 1.3rem;
+  color: var(--eb-muted);
+}
+.eb__variant .select__select {
+  min-height: 3.6rem;
+  padding: 0 3rem 0 1rem;
+  font-size: 1.4rem;
+}
+.eb__extras {
+  display: grid;
+  border-top: 1px solid rgba(var(--color-base-text, 26, 26, 26), 0.12);
+  border-radius: 0 0 9px 9px;
+  overflow: hidden;
+}
+.eb__extra {
+  display: flex;
+  align-items: center;
+  gap: 1.2rem;
+  padding: 1.2rem 1.8rem;
+  cursor: pointer;
+  font-size: 1.4rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  background: rgba(var(--color-base-text, 26, 26, 26), 0.08);
+}
+.eb__extra + .eb__extra {
+  border-top: 1px solid rgba(255, 255, 255, 0.35);
+}
+.eb__option.is-selected .eb__extra {
+  background: var(--eb-accent);
+  color: var(--eb-accent-text);
+}
+.eb__extra-check {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+.eb__extra-box {
+  flex: 0 0 auto;
+  width: 2.4rem;
+  height: 2.4rem;
+  border-radius: 4px;
+  background: #fff;
+  border: 1px solid rgba(0, 0, 0, 0.2);
+  position: relative;
+}
+.eb__extra-check:checked + .eb__extra-box::after {
+  content: '';
+  position: absolute;
+  left: 0.8rem;
+  top: 0.3rem;
+  width: 0.6rem;
+  height: 1.2rem;
+  border: solid #111;
+  border-width: 0 3px 3px 0;
+  transform: rotate(45deg);
+}
+.eb__extra-media {
+  flex: 0 0 auto;
+  width: 4.4rem;
+  height: 4.4rem;
+  border-radius: 6px;
+  overflow: hidden;
+  background: #fff;
+}
+.eb__extra-media img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.eb__extra-icon {
+  flex: 0 0 auto;
+  width: 4.4rem;
+  display: flex;
+  justify-content: center;
+}
+.eb__extra-icon svg {
+  width: 3.4rem;
+  height: auto;
+}
+.eb__extra-label {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.eb__extra-prices {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  font-weight: 400;
+}
+.eb__extra-prices .eb__price {
+  font-size: 1.5rem;
+  font-weight: 400;
+}
+.eb__extra-prices .eb__compare {
+  color: inherit;
+  opacity: 0.75;
+  font-size: 1.4rem;
+}
+
+/* Look 2: pictures of the pack, tags beside the titles */
+.eb--images .eb__option {
+  background: #fbf8f2;
+  border-color: color-mix(in srgb, var(--eb-accent) 30%, #ffffff);
+}
+.eb--images .eb__option.is-selected {
+  background: #ffffff;
+  border-color: var(--eb-accent);
+}
+.eb--images .eb__ribbon,
+.eb--gifts .eb__ribbon {
+  background: var(--eb-accent);
+  color: var(--eb-accent-text);
+  border-radius: 6px 6px 0 0;
+  clip-path: none;
+}
+
+/* Look 3: pictures, titles in capitals, free gifts under the offers */
+.eb--gifts .eb__option {
+  background: #efeae7;
+  border-color: #ddd3ce;
+}
+.eb--gifts .eb__option.is-selected {
+  background: #ffffff;
+  border-color: var(--eb-accent);
+}
+.eb--gifts .eb__title {
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.eb--gifts .eb__option:not(.is-selected) .eb__extra {
+  background: color-mix(in srgb, var(--eb-accent) 35%, #ffffff);
+  color: #ffffff;
+}
+
+@media screen and (max-width: 749px) {
+  .eb__main {
+    gap: 1rem;
+    padding: 1.4rem 1.2rem;
+  }
+  .eb__title {
+    font-size: 1.7rem;
+  }
+  .eb__price {
+    font-size: 1.7rem;
+  }
+  .eb__subtitle,
+  .eb__compare {
+    font-size: 1.3rem;
+  }
+  .eb__media {
+    width: 5.6rem;
+    height: 5.6rem;
+  }
+  .eb__tag {
+    font-size: 1.1rem;
+    padding: 0.3rem 0.7rem;
+  }
+  .eb__extra {
+    padding: 1rem 1.2rem;
+    font-size: 1.2rem;
+    gap: 0.8rem;
+  }
+  .eb__extra-media,
+  .eb__extra-icon {
+    width: 3.6rem;
+    height: 3.6rem;
+  }
+  .eb__ribbon {
+    right: 1.2rem;
+    font-size: 1.1rem;
+  }
+}

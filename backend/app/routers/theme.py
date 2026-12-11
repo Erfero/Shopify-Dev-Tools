@@ -965,6 +965,7 @@ def _step_message(step_id: str, status: str, data: dict | None = None) -> str:
         "faq":          "Questions fréquentes",
         "story_page":   "Page Notre Histoire",
         "global_texts": "Textes globaux",
+        "offer":        "Pack, minuteur et « Comment ça marche »",
         "preview":      "Prévisualisation",
         "complete":     "Génération terminée",
     }

@@ -1,0 +1,190 @@
+{%- comment -%}
+  Pack (quantity offers), added by the theme tool.
+  Params: block, product, product_form_id
+  Each offer adds N units of the product (and its free gift) to the cart through the product form.
+  The prices shown are the product's own prices with the offer's discount: create the matching
+  automatic discount in Shopify (Discounts) so that the cart and the checkout apply it.
+{%- endcomment -%}
+{%- liquid
+  assign b = block.settings
+  assign current = product.selected_or_first_available_variant
+  assign layout = b.layout | default: 'classic'
+  assign preselected = b.preselected | plus: 0
+  assign unit_price = current.price
+  assign unit_compare = current.compare_at_price | default: 0
+  if unit_compare < unit_price
+    assign unit_compare = unit_price
+  endif
+-%}
+{{ 'elite-bundle.css' | asset_url | stylesheet_tag }}
+<elite-bundle
+  class="eb eb--{{ layout }}"
+  data-form="{{ product_form_id }}"
+  data-money="{{ shop.money_format | escape }}"
+  data-button-price="{{ b.show_price_in_button }}"
+  style="
+    {%- if b.accent_color != blank %}--eb-accent: {{ b.accent_color }};{% endif -%}
+    {%- if b.accent_text_color != blank %}--eb-accent-text: {{ b.accent_text_color }};{% endif -%}
+    {%- if b.card_color != blank %}--eb-card: {{ b.card_color }};{% endif -%}
+    {%- if b.selected_color != blank %}--eb-selected: {{ b.selected_color }};{% endif -%}
+  "
+  {{ block.shopify_attributes }}
+>
+  {%- if b.headline != blank -%}
+    <p class="eb__headline"><span>{{ b.headline }}</span></p>
+  {%- endif -%}
+  <div class="eb__options" role="radiogroup">
+    {%- for i in (1..3) -%}
+      {%- liquid
+        assign prefix = 'option_' | append: i | append: '_'
+        assign key = prefix | append: 'quantity'
+        assign qty = b[key] | plus: 0
+        assign key = prefix | append: 'free'
+        assign free = b[key] | plus: 0
+        if free >= qty
+          assign free = qty | minus: 1
+        endif
+        assign key = prefix | append: 'discount'
+        assign discount = b[key] | plus: 0
+        assign paid = qty | minus: free
+        assign kept = 100 | minus: discount
+        assign total = unit_price | times: paid | times: kept | divided_by: 100
+        assign compare = unit_compare | times: qty
+        assign key = prefix | append: 'title'
+        assign title = b[key]
+        if title == blank
+          assign title = qty | append: ' x ' | append: product.title
+        endif
+        assign key = prefix | append: 'subtitle'
+        assign subtitle = b[key]
+        assign key = prefix | append: 'tag'
+        assign tag = b[key]
+        assign key = prefix | append: 'ribbon'
+        assign ribbon = b[key]
+        assign key = prefix | append: 'image'
+        assign image = b[key] | default: product.featured_image
+        assign key = prefix | append: 'gift'
+        assign gift = b[key]
+        assign key = prefix | append: 'gift_label'
+        assign gift_label = b[key]
+        assign key = prefix | append: 'free_shipping'
+        assign free_shipping = b[key]
+        assign has_gift = false
+        if gift != blank and gift.available
+          assign has_gift = true
+        endif
+        assign selected = false
+        if i == preselected
+          assign selected = true
+        endif
+      -%}
+      {%- if qty > 0 -%}
+      <div
+        class="eb__option{% if selected %} is-selected{% endif %}{% if ribbon != blank %} has-ribbon{% endif %}"
+        data-option
+        data-qty="{{ qty }}"
+        data-free="{{ free }}"
+        data-discount="{{ discount }}"
+      >
+        <input
+          class="eb__radio"
+          type="radio"
+          name="eb-{{ block.id }}"
+          id="eb-{{ block.id }}-{{ i }}"
+          value="{{ i }}"
+          {% if selected %}
+            checked
+          {% endif %}
+        >
+        {%- if ribbon != blank -%}
+          <span class="eb__ribbon">{{ ribbon }}</span>
+        {%- endif -%}
+        <label class="eb__main" for="eb-{{ block.id }}-{{ i }}">
+          {%- if layout == 'classic' -%}
+            <span class="eb__dot" aria-hidden="true"></span>
+          {%- elsif image != blank -%}
+            <span class="eb__media">
+              {{ image | image_url: width: 200 | image_tag: loading: 'lazy', alt: title, widths: '100, 200' }}
+              {%- if qty > 1 -%}<span class="eb__count">x{{ qty }}</span>{%- endif -%}
+            </span>
+          {%- endif -%}
+          <span class="eb__body">
+            <span class="eb__title-row">
+              <span class="eb__title">{{ title }}</span>
+              {%- if tag != blank -%}<span class="eb__tag">{{ tag }}</span>{%- endif -%}
+            </span>
+            {%- if subtitle != blank -%}<span class="eb__subtitle">{{ subtitle }}</span>{%- endif -%}
+          </span>
+          <span class="eb__prices">
+            <span class="eb__price" data-price>{{ total | money }}</span>
+            <s class="eb__compare" data-compare{% if compare <= total %} hidden{% endif %}>{{ compare | money }}</s>
+          </span>
+        </label>
+        {%- if product.has_only_default_variant == false and qty > 1 -%}
+          <div class="eb__variants" data-variants>
+            {%- for n in (1..qty) -%}
+              <div class="eb__variant">
+                <span class="eb__variant-number">#{{ n }}</span>
+                <div class="select">
+                  <select class="select__select" data-variant-select aria-label="{{ product.options | join: ' / ' | escape }} #{{ n }}">
+                    {%- for variant in product.variants -%}
+                      <option
+                        value="{{ variant.id }}"
+                        {% if variant.id == current.id %}
+                          selected
+                        {% endif %}
+                        {% unless variant.available %}
+                          disabled
+                        {% endunless %}
+                      >
+                        {{- variant.title -}}
+                      </option>
+                    {%- endfor -%}
+                  </select>
+                </div>
+              </div>
+            {%- endfor -%}
+          </div>
+        {%- endif -%}
+        {%- if has_gift or free_shipping -%}
+          <div class="eb__extras">
+            {%- if has_gift -%}
+              {%- assign gift_variant = gift.selected_or_first_available_variant -%}
+              <label class="eb__extra">
+                <input type="checkbox" class="eb__extra-check" data-gift="{{ gift_variant.id }}" checked>
+                <span class="eb__extra-box" aria-hidden="true"></span>
+                {%- if gift.featured_image != blank -%}
+                  <span class="eb__extra-media">{{ gift.featured_image | image_url: width: 120 | image_tag: loading: 'lazy', alt: gift.title }}</span>
+                {%- endif -%}
+                <span class="eb__extra-label">+ {{ gift_label | default: gift.title }}</span>
+                <span class="eb__extra-prices">
+                  <span class="eb__price">{{ 0 | money }}</span>
+                  <s class="eb__compare">{{ gift_variant.price | money }}</s>
+                </span>
+              </label>
+            {%- endif -%}
+            {%- if free_shipping -%}
+              <div class="eb__extra eb__extra--shipping">
+                <span class="eb__extra-icon" aria-hidden="true">
+                  <svg viewBox="0 0 32 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M2 4h17v13H2zM19 9h6l4 4.5V17h-10z"/><circle cx="8" cy="19" r="2.6" fill="currentColor" stroke="none"/><circle cx="24" cy="19" r="2.6" fill="currentColor" stroke="none"/></svg>
+                </span>
+                <span class="eb__extra-label">+ {{ b.shipping_label }}</span>
+                <span class="eb__extra-prices"><span class="eb__price">{{ 0 | money }}</span></span>
+              </div>
+            {%- endif -%}
+          </div>
+        {%- endif -%}
+      </div>
+      {%- endif -%}
+    {%- endfor -%}
+  </div>
+  <script type="application/json" data-eb-variants>
+    [
+      {%- for variant in product.variants -%}
+        {"id":{{ variant.id }},"price":{{ variant.price }},"compare":{{ variant.compare_at_price | default: 0 }},"available":{{ variant.available }}}
+        {%- unless forloop.last %},{% endunless -%}
+      {%- endfor -%}
+    ]
+  </script>
+</elite-bundle>
+<script src="{{ 'elite-bundle.js' | asset_url }}" defer="defer"></script>

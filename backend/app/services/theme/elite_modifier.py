@@ -8,7 +8,8 @@ import re
 from pathlib import Path
 
 from app.prompts.global_texts import product_tagline, recommendation_banner
-from app.services.theme.elite_structure import FAQ_QUESTIONS
+from app.prompts.offer import BUNDLE_STYLES
+from app.services.theme.elite_structure import FAQ_QUESTIONS, HOW_IT_WORKS_STEPS, offer_end
 from app.services.theme.theme_modifier import (
     _accordion_headings, _apply_colors, _distinct_advantages, _inline, _sanitize_richtext, _switch_locale_files,
     default_cta, delivery_accordion, delivery_steps, marquee_heading, newsletter_heading, review_headings,
@@ -45,6 +46,47 @@ _FIXED = {
     "buyers_name": ("Sarah, Andréa", "Sarah, Andrea"),
     "buyers_count": ("et 5 164 autres personnes", "and 5,164 other people"),
     "buyers_text": ("nous ont fait confiance", "trust us"),
+    # payment icons under the buy button, button of the review grid, free shipping line of the pack
+    "secure_payment": ("Paiement sécurisé avec", "Secure payment with"),
+    "more_reviews": ("Voir plus d'avis", "See more reviews"),
+    "free_shipping": ("Livraison offerte", "Free shipping"),
+    # countdown
+    "timer_days": ("Jours", "Days"),
+    "timer_hours": ("Heures", "Hours"),
+    "timer_minutes": ("Min", "Min"),
+    "timer_seconds": ("Sec", "Sec"),
+    "timer_ended": ("Offre terminée", "Offer ended"),
+}
+# Used when the offer step of the generation gave nothing usable
+_DEFAULT_OFFER = {
+    "fr": {
+        "bundle": {"style": "classic", "headline": "CHOISISSEZ VOTRE PACK", "options": [
+            {"buy": 1, "free": 0, "discount_percent": 0, "title": "1 acheté", "subtitle": "Pour découvrir"},
+            {"buy": 2, "free": 0, "discount_percent": 15, "title": "1 acheté, le 2e à -30 %", "subtitle": "Idéal pour offrir",
+             "ribbon": "LE PLUS POPULAIRE"},
+            {"buy": 3, "free": 1, "discount_percent": 0, "title": "3 achetés = 1 offert", "subtitle": "Le meilleur prix",
+             "ribbon": "MEILLEURE VENTE"}]},
+        "timer": {"heading": "3 ACHETÉS = 1 OFFERT", "subtext": "Profitez de l'offre avant la fin.", "button": "J'en profite"},
+        "how_it_works": {"badge": "Comment ça marche", "heading": "Simple comme 1, 2, 3", "steps": [
+            {"title": "Commandez", "text": "Choisissez votre pack en quelques clics."},
+            {"title": "Recevez", "text": "Votre colis arrive vite chez vous."},
+            {"title": "Profitez", "text": "Servez-vous-en dès le premier jour."},
+            {"title": "Satisfait", "text": "Pas convaincu ? On vous rembourse."}], "note": ""},
+    },
+    "en": {
+        "bundle": {"style": "classic", "headline": "CHOOSE YOUR PACK", "options": [
+            {"buy": 1, "free": 0, "discount_percent": 0, "title": "Buy 1", "subtitle": "To try it"},
+            {"buy": 2, "free": 0, "discount_percent": 15, "title": "Buy 1, get 30% off the 2nd", "subtitle": "Perfect as a gift",
+             "ribbon": "MOST POPULAR"},
+            {"buy": 3, "free": 1, "discount_percent": 0, "title": "Buy 3, get 1 free", "subtitle": "Best price",
+             "ribbon": "BEST SELLER"}]},
+        "timer": {"heading": "BUY 3, GET 1 FREE", "subtext": "Enjoy the offer before it ends.", "button": "Get the offer"},
+        "how_it_works": {"badge": "How it works", "heading": "As easy as 1, 2, 3", "steps": [
+            {"title": "Order", "text": "Pick your pack in a few clicks."},
+            {"title": "Receive", "text": "Your parcel arrives quickly."},
+            {"title": "Enjoy", "text": "Use it from the very first day."},
+            {"title": "Satisfied", "text": "Not convinced? We refund you."}], "note": ""},
+    },
 }
 # Story's 4 guarantees above the footer (title, text), with the seller's return days
 _GUARANTEES = {
@@ -62,6 +104,56 @@ _GUARANTEES = {
 def _fixed(key: str, language: str, **values) -> str:
     french, english = _FIXED[key]
     return (french if language[:2].lower() == "fr" else english).format(**values)
+
+
+def _number(value, low: int, high: int) -> int:
+    try:
+        return min(high, max(low, int(round(float(value)))))
+    except (TypeError, ValueError):
+        return low
+
+
+def offer_texts(all_results: dict, language: str) -> dict:
+    """The generated offer, checked: 3 pack offers whose numbers the theme can apply, the countdown,
+    the announcement and the 4 steps. Whatever is missing comes from _DEFAULT_OFFER."""
+    default = _DEFAULT_OFFER["fr" if language[:2].lower() == "fr" else "en"]
+    offer = all_results.get("offer") if isinstance(all_results.get("offer"), dict) else {}
+    bundle = offer.get("bundle") if isinstance(offer.get("bundle"), dict) else {}
+
+    def options_of(raw_bundle: dict) -> list[dict]:
+        found = []
+        for raw in raw_bundle.get("options") or []:
+            if not isinstance(raw, dict) or not _plain(raw.get("title")):
+                continue
+            buy, free = _number(raw.get("buy"), 1, 6), _number(raw.get("free"), 0, 5)
+            discount = 0 if free else _number(raw.get("discount_percent"), 0, 40)
+            found.append({"quantity": min(buy + free, 10), "free": free, "discount": discount,
+                          "title": _plain(raw.get("title")), "subtitle": _plain(raw.get("subtitle")),
+                          "tag": _plain(raw.get("tag")), "ribbon": _plain(raw.get("ribbon"))})
+        return found[:3]
+
+    options = options_of(bundle)
+    if len(options) < 3 or len({o["quantity"] for o in options}) < 3:
+        bundle, options = default["bundle"], options_of(default["bundle"])
+    style = str(bundle.get("style") or "").strip().lower()
+    style = style if style in BUNDLE_STYLES else "classic"
+    timer = offer.get("timer") if isinstance(offer.get("timer"), dict) else {}
+    if not _plain(timer.get("heading")):
+        timer = default["timer"]
+    steps_source = offer.get("how_it_works") if isinstance(offer.get("how_it_works"), dict) else {}
+    steps = [s for s in steps_source.get("steps") or [] if isinstance(s, dict) and _plain(s.get("title"))]
+    if len(steps) < HOW_IT_WORKS_STEPS:
+        steps_source = default["how_it_works"]
+        steps = steps_source["steps"]
+    return {
+        "style": style, "headline": _plain(bundle.get("headline")), "options": options,
+        "timer": {key: _plain(timer.get(key)) for key in ("heading", "subtext", "button")},
+        "announcement": _plain(offer.get("announcement")),
+        "how_it_works": {"badge": _plain(steps_source.get("badge")) or default["how_it_works"]["badge"],
+                         "heading": _plain(steps_source.get("heading")), "note": _plain(steps_source.get("note")),
+                         "steps": [{"title": _plain(s.get("title")), "text": _plain(s.get("text"))}
+                                   for s in steps[:HOW_IT_WORKS_STEPS]]},
+    }
 
 
 def _plain(value) -> str:
@@ -234,6 +326,45 @@ def _write_specs(page: _Page, section: dict | None, specs: dict) -> None:
         page.set(block, "text", _paragraph(_inline(item.get("description", ""))))
 
 
+def _write_faq_image(page: _Page, section: dict | None, faq: dict) -> None:
+    """faq-collapsible (FAQ with a picture) ← the same questions as the FAQ above it."""
+    if not section or not faq:
+        return
+    page.set(section, "heading", _plain(faq.get("title")))
+    for block, item in zip(_blocks(section, "row"), faq.get("items", [])[:FAQ_QUESTIONS]):
+        page.set(block, "heading", _plain(item.get("question")))
+        page.set(block, "row_content", _paragraph(item.get("answer")))
+
+
+def _write_how_it_works(page: _Page, section: dict | None, how: dict) -> None:
+    """elite-how-it-works ← badge, title, 4 steps, note."""
+    if not section:
+        return
+    page.set(section, "badge", how["badge"])
+    page.set(section, "heading", how["heading"])
+    page.set(section, "note", how["note"])
+    for block, step in zip(_blocks(section, "step"), how["steps"]):
+        page.set(block, "title", step["title"])
+        page.set(block, "text", step["text"])
+
+
+def _write_bundle(page: _Page, block: dict | None, offer: dict, language: str) -> None:
+    """The pack above the buy button: the style and the 3 offers chosen for the product."""
+    if block is None:
+        return
+    page.set(block, "layout", offer["style"])
+    page.set(block, "headline", offer["headline"])
+    page.set(block, "preselected", "2")
+    page.set(block, "shipping_label", _fixed("free_shipping", language))
+    for i, option in enumerate(offer["options"], 1):
+        page.set(block, f"option_{i}_quantity", option["quantity"])
+        page.set(block, f"option_{i}_free", option["free"])
+        page.set(block, f"option_{i}_discount", option["discount"])
+        for key in ("title", "subtitle", "tag", "ribbon"):
+            page.set(block, f"option_{i}_{key}", option[key])
+        page.set(block, f"option_{i}_free_shipping", offer["style"] == "gifts" and i > 1)
+
+
 def _write_faq(page: _Page, section: dict | None, faq: dict) -> None:
     """faq-section ← the 5 questions, in one category (no tabs). No subtitle, as in Story."""
     if not section or not faq:
@@ -266,9 +397,10 @@ def _write_review_heading(page: _Page, section: dict | None, heading: str) -> No
 _EXAMPLE = {"fr": "exemple", "en": "example", "de": "Beispiel", "da": "eksempel", "sv": "exempel",
             "no": "eksempel", "fi": "esimerkki", "es": "ejemplo", "pt": "exemplo", "it": "esempio",
             "nl": "voorbeeld", "pl": "przykład", "ru": "пример"}
-# Story's numbers of review cards: home "reviews" 30, home "reviews-two" 80, product "reviews" 100
-# (Story's product section shows its first 20 reviews twice: 20 photo cards + 80 text cards).
-HOME_SLIDER_REVIEWS, HOME_REVIEWS, PRODUCT_REVIEWS, PRODUCT_REPEATED = 30, 80, 80, 20
+# Shopify documents at most 50 blocks per section and refuses a template over a limit at upload,
+# so Story's 80 and 100 review cards are capped at 50 in Elite.
+MAX_BLOCKS = 50
+HOME_SLIDER_REVIEWS, HOME_REVIEWS, PRODUCT_REVIEWS = 30, MAX_BLOCKS, MAX_BLOCKS
 
 
 def _example_reviews(reviews, language: str) -> list[dict]:
@@ -303,7 +435,10 @@ def _write_reviews(page: _Page, section_id: str, section: dict | None, reviews: 
     slider = section.get("type") == "reviews-slider"
     blocks, order = {}, []
     for i, review in enumerate(reviews, 1):
-        if slider:
+        if section.get("type") == "elite-reviews":
+            block = {"type": "review", "settings": {"stars": review["stars"], "title": review["title"], "text": review["text"],
+                                                    "author": review["author"], "verified": False}}
+        elif slider:
             block = {"type": "text", "settings": {"rating": review["stars"], "author": review["author"], "verified": False,
                                                   "title": review["title"], "text": _paragraph(review["text"])}}
         else:
@@ -341,14 +476,26 @@ def _write_mini_reviews(page: _Page, section: dict | None, minis, language: str)
 def _all_reviews(home: _Page, product: _Page, reviews: list[dict], minis, language: str) -> None:
     _write_reviews(home, "photo-reviews", home.section("photo-reviews", "reviews-slider"), reviews[:HOME_SLIDER_REVIEWS])
     _write_reviews(home, "reviews", home.section("reviews", "reviews"), reviews[:HOME_REVIEWS])
-    _write_reviews(product, "reviews", product.section("reviews", "reviews-slider"),
-                   reviews[:PRODUCT_REVIEWS] + reviews[:PRODUCT_REPEATED])
+    _write_reviews(product, "reviews", product.section("reviews", "elite-reviews"), reviews[:PRODUCT_REVIEWS])
     _write_mini_reviews(product, product.first("main-product"), minis, language)
+
+
+def _cap_blocks(page: _Page) -> None:
+    """Safety net: no section keeps more than MAX_BLOCKS blocks, the first ones in display order."""
+    for section in ((page.data or {}).get("sections") or {}).values():
+        blocks = section.get("blocks") if isinstance(section, dict) else None
+        if not isinstance(blocks, dict) or len(blocks) <= MAX_BLOCKS:
+            continue
+        order = [b for b in section.get("block_order") or [] if b in blocks]
+        keep = (order + [b for b in blocks if b not in order])[:MAX_BLOCKS]
+        section["blocks"] = {b: blocks[b] for b in keep}
+        section["block_order"] = [b for b in order if b in section["blocks"]]
+        page.changed = True
 
 
 # ── Pages ──────────────────────────────────────────────────────────────────────
 
-def _home(page: _Page, hp: dict, faq: dict, store_name: str, language: str, ai_ui: dict) -> None:
+def _home(page: _Page, hp: dict, faq: dict, store_name: str, language: str, ai_ui: dict, offer: dict) -> None:
     cta = _plain(hp.get("cta_button_text")) or default_cta(language)
 
     hero = page.section("hero", "slideshow")
@@ -379,6 +526,8 @@ def _home(page: _Page, hp: dict, faq: dict, store_name: str, language: str, ai_u
     _write_comparison(page, page.section("comparison", "comparaison-table"), hp.get("comparison", {}), store_name, language)
     _write_specs(page, page.section("specifications", "Specifications-custom"), hp.get("specs", {}))
     _write_faq(page, page.section("faq", "faq-section"), faq)
+    _write_faq_image(page, page.section("faq-image", "faq-collapsible"), faq)
+    _write_how_it_works(page, page.section("how-it-works", "elite-how-it-works"), offer["how_it_works"])
 
 
 def _shipping_days(delay: str) -> int | None:
@@ -390,7 +539,7 @@ def _shipping_days(delay: str) -> int | None:
 
 
 def _product(page: _Page, pp: dict, hp: dict, faq: dict, ai_ui: dict, store_name: str,
-             language: str, delivery_delay: str, return_days: str, product_name: str) -> None:
+             language: str, delivery_delay: str, return_days: str, product_name: str, offer: dict) -> None:
     cta = _plain(hp.get("cta_button_text")) or default_cta(language)
     main = page.section("main", "main-product")
     if main:
@@ -433,6 +582,10 @@ def _product(page: _Page, pp: dict, hp: dict, faq: dict, ai_ui: dict, store_name
                     page.set(block, f"heading_{i}", heading)
                     page.set(block, f"use_description_{i}", False)
                     page.set(block, f"content_{i}", _paragraph(text))
+        for block in _blocks(main, "elite_bundle")[:1]:
+            _write_bundle(page, block, offer, language)
+        for block in _blocks(main, "elite_payment"):
+            page.set(block, "heading", _fixed("secure_payment", language))
 
     ideas = _distinct_advantages(hp, [3, 4, 5, 6, 0, 1, 2])
     slots = [page.section("before-after", "comparison-slider"), page.section("advantage-4", "image-with-text-custom"),
@@ -453,15 +606,31 @@ def _product(page: _Page, pp: dict, hp: dict, faq: dict, ai_ui: dict, store_name
     _write_comparison(page, page.section("comparison", "comparaison-table"), hp.get("comparison", {}), store_name, language)
     _write_specs(page, page.section("specifications", "Specifications-custom"), pp.get("product_specs") or hp.get("specs", {}))
     _write_benefits(page, page.section("benefits", "icon-benefits"), hp.get("benefits", []))
-    _write_review_heading(page, page.section("reviews", "reviews-slider"), review_headings(language, ai_ui)[0])
+    reviews = page.section("reviews", "elite-reviews")
+    _write_review_heading(page, reviews, review_headings(language, ai_ui)[0])
+    page.set(reviews, "more_label", _fixed("more_reviews", language))
     _write_faq(page, page.section("faq", "faq-section"), faq)
+    _write_how_it_works(page, page.section("how-it-works", "elite-how-it-works"), offer["how_it_works"])
 
 
-def _header(page: _Page, gt: dict, language: str, ai_ui: dict) -> None:
-    ticker = page.first("horizontal-ticker")
-    banner = _plain((gt.get("header") or {}).get("announcement_marquee")) or recommendation_banner(language, ai_ui)
-    for block in _blocks(ticker, "text"):
+def _header(page: _Page, gt: dict, language: str, ai_ui: dict, offer: dict) -> None:
+    """Announcement bar (the offer, said once) and the countdown under it."""
+    banner = (offer["announcement"] or _plain((gt.get("header") or {}).get("announcement_marquee"))
+              or recommendation_banner(language, ai_ui))
+    for block in _blocks(page.first("announcement-bar"), "announcement")[:1]:
+        page.set(block, "text", banner)
+        page.set(block, "text_alignment", "center")
+    for block in _blocks(page.first("horizontal-ticker"), "text"):  # theme made before the ticker was removed
         page.set(block, "title", banner)
+    timer = page.first("countdown-section")
+    if timer:
+        page.set(timer, "heading", offer["timer"]["heading"])
+        page.set(timer, "subtext", offer["timer"]["subtext"])
+        page.set(timer, "button_label", offer["timer"]["button"] or default_cta(language))
+        page.set(timer, "end_datetime", offer_end())
+        page.set(timer, "ended_text", _fixed("timer_ended", language))
+        for key in ("days", "hours", "minutes", "seconds"):
+            page.set(timer, f"label_{key}", _fixed(f"timer_{key}", language))
 
 
 def _footer(page: _Page, gt: dict, store_name: str, language: str, return_days: str) -> None:
@@ -559,14 +728,15 @@ def apply_elite_texts(
     gt = all_results.get("global_texts") or {}
     ai_ui = gt.get("ui") or {}
 
+    offer = offer_texts(all_results, language)
     pages = {rel: _Page(structure, rel) for rel in EDITABLE_JSON_FILES}
     if hp:
-        _home(pages["templates/index.json"], hp, faq, store_name, language, ai_ui)
+        _home(pages["templates/index.json"], hp, faq, store_name, language, ai_ui, offer)
     if pp or hp:
         _product(pages["templates/product.json"], pp, hp, faq, ai_ui, store_name, language,
-                 delivery_delay, return_policy_days, product_name)
-    if gt:
-        _header(pages["sections/header-group.json"], gt, language, ai_ui)
+                 delivery_delay, return_policy_days, product_name, offer)
+    if gt or all_results.get("offer"):
+        _header(pages["sections/header-group.json"], gt, language, ai_ui, offer)
         _footer(pages["sections/footer-group.json"], gt, store_name, language, return_policy_days)
     _all_reviews(pages["templates/index.json"], pages["templates/product.json"],
                  _example_reviews((all_results.get("reviews") or {}).get("reviews"), language),
@@ -577,6 +747,7 @@ def apply_elite_texts(
     _faq_page(pages["templates/page.faq.json"], faq)
 
     for rel, page in pages.items():
+        _cap_blocks(page)
         if page.save():
             modified.add(rel)
     _switch_locale_files(ed, language)

@@ -254,6 +254,8 @@ async def translate_wrong_texts(
     known = await _from_cache(pending, lang)
     # A text remembered as "already right" while it is clearly in another language is asked again
     known = {t: v for t, v in known.items() if v != t or check_language(t, lang) is not False}
+    # A remembered translation longer than Shopify accepts here is asked again, shorter
+    known = {t: v for t, v in known.items() if t not in limits or len(v) <= limits[t]}
     translations: dict[str, str] = {t: v for t, v in known.items() if v != t}
     pending = [t for t in pending if t not in known]
     certain = {t for t in pending if check_language(t, lang) is False}
@@ -367,7 +369,7 @@ async def localize_delay(delay: str, lang: str) -> str:
 # ── Generated data (before it is shown in the preview) ─────────────────────────
 
 # Not shown to visitors, or replaced by fixed translations
-_SKIPPED_KEYS = {"year", "name", "rating", "colors", "color_schemes"}
+_SKIPPED_KEYS = {"year", "name", "rating", "colors", "color_schemes", "style"}  # style: the pack's look, a keyword
 
 
 def _walk_strings(node, path=()):
@@ -635,6 +637,13 @@ def _liquid_files(root: Path) -> list[Path]:
 
 _EDITOR_KEYS = ("name", "label", "info", "content", "placeholder")
 _NAME_LIMIT = 25  # Shopify refuses section and block names longer than this
+# In a section or block schema Shopify also refuses a setting label over 70 characters, an option label over 50
+# and a help text over 500 ("Invalid schema: setting with id=... label is too long (max 70 characters)"). Theme
+# Check does not see it, and a zip upload silently drops the whole section file: Elite's main-product with an
+# 82-character French label left the store without a product template, every product page was a 404.
+# The limits asked of the AI keep a margin (accents, a different way of counting).
+_LABEL_LIMIT, _OPTION_LIMIT, _INFO_LIMIT = 60, 40, 450
+_LIQUID_FILE_LIMIT = 256_000  # Shopify documents 256 KB per Liquid file
 
 
 def _editor_text(value) -> bool:
@@ -658,8 +667,15 @@ def _editor_strings(schema, settings_file: bool = False) -> list[tuple[tuple, st
         for key, value in node.items():
             here = path + (key,)
             if key in _EDITOR_KEYS and _editor_text(value):
-                limited = key == "name" and not settings_file and not in_settings
-                found.append((here, value, _NAME_LIMIT if limited else None))
+                if settings_file:  # settings_schema.json accepts much longer texts
+                    limit = None
+                elif key == "name":
+                    limit = None if in_settings else _NAME_LIMIT
+                elif key == "label":
+                    limit = _OPTION_LIMIT if len(here) >= 3 and here[-3] == "options" else _LABEL_LIMIT
+                else:
+                    limit = _INFO_LIMIT if key == "info" else None
+                found.append((here, value, limit))
             elif key == "default" and node.get("type") in _TEXT_SETTING_TYPES and _editor_text(value):
                 found.append((here, value, None))
             elif key == "settings" and isinstance(value, dict):  # preset values
@@ -750,7 +766,12 @@ def _translate_editor(root: Path, translations: dict[str, str]) -> set[Path]:
         else:
             source = file.read_text(encoding="utf-8", errors="replace")
             match = _SCHEMA.search(source)
-            file.write_bytes((source[:match.start(1)] + "\n" + dumped + "\n" + source[match.end(1):]).encode("utf-8"))
+            result = (source[:match.start(1)] + "\n" + dumped + "\n" + source[match.end(1):]).encode("utf-8")
+            if len(result) > max(len(source.encode("utf-8")), _LIQUID_FILE_LIMIT):
+                # A big file (Elite's main-product is 312 KB) never grows past the size Shopify already accepts
+                compact = json.dumps(schema, ensure_ascii=False, separators=(",", ":"))
+                result = (source[:match.start(1)] + "\n" + compact + "\n" + source[match.end(1):]).encode("utf-8")
+            file.write_bytes(result)
         changed.add(file)
     return changed
 

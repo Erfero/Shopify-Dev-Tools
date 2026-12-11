@@ -12,6 +12,7 @@ const STEP_LABELS: Record<string, string> = {
   reviews: "Avis clients",
   story_page: "Notre histoire",
   global_texts: "Textes globaux",
+  offer: "Pack, minuteur et « Comment ça marche »",
   language: "Vérification de la langue",
   preview: "Previsualisation",
   complete: "Termine",
@@ -25,6 +26,7 @@ const ALL_STEPS = [
   "faq",
   "story_page",
   "global_texts",
+  "offer",
   "language",
   "preview",
 ];
@@ -38,11 +40,13 @@ export function GenerationProgress({ steps, error }: GenerationProgressProps) {
   const completedSteps = steps.filter((s) => s.status === "done").map((s) => s.step);
   const errorSteps = steps.filter((s) => s.status === "error").map((s) => s.step);
   const currentStep = steps.find((s) => s.status === "generating")?.step;
+  // Only Elite themes get the "offer" step
+  const shownSteps = ALL_STEPS.filter((id) => id !== "offer" || steps.some((s) => s.step === "offer"));
 
   // Progress counts both done and error steps (they're processed)
   const processedCount = completedSteps.length + errorSteps.length;
-  const progress = Math.round((processedCount / ALL_STEPS.length) * 100);
-  const allDone = processedCount >= ALL_STEPS.length;
+  const progress = Math.min(100, Math.round((processedCount / shownSteps.length) * 100));
+  const allDone = processedCount >= shownSteps.length;
   const hasErrors = errorSteps.length > 0;
 
   return (
@@ -62,7 +66,7 @@ export function GenerationProgress({ steps, error }: GenerationProgressProps) {
       </div>
 
       <div className="space-y-1">
-        {ALL_STEPS.map((stepId) => {
+        {shownSteps.map((stepId) => {
           const isDone = completedSteps.includes(stepId);
           const isCurrent = currentStep === stepId;
           const errorStep = steps.find((s) => s.step === stepId && s.status === "error");

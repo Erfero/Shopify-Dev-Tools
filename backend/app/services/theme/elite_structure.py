@@ -23,9 +23,16 @@ Each theme keeps what is its own: Elite's colours, its card styles, its footer s
     image-before-after                 comparison-slider
     ugc                                ugc-videos
 
-    Header: announcement marquee → horizontal-ticker, logo on the left as in Story.
+    Header: announcement bar with the offer, then the countdown ("Conversion Timer Pro"), logo on the
+    left as in Story; no search or account icon. Elite's scrolling ticker is removed.
     Footer: Story's 4 guarantees (icons) → icon-benefits above the footer; logo, brand text,
     newsletter and two menus in the footer. Pages: page.story → timeline, page.tracking → track-order.
+
+Added to Story's pages at the seller's request (2026-12-10), with the code of elite_code:
+"How it works" cards after the benefits (home) and after the 4th advantage (product), the FAQ with a
+picture after the FAQ (same questions, the seller hides one of the two), product reviews in a grid,
+the pack above the buy button and the payment icons under it. Every section has 32 px margins,
+image-with-text pictures fill half the width (the product's own pictures keep Story's size) and texts centred.
 
 Review sections are built with Story's layout, empty and off; elite_modifier fills them with the
 generated example reviews (Story's numbers, marked as examples) and switches them on.
@@ -36,6 +43,9 @@ import logging
 import re
 from pathlib import Path
 
+from datetime import date, timedelta
+
+from app.services.theme.elite_code import install_elite_code
 from app.utils.json_handler import read_theme_json, write_theme_json
 
 logger = logging.getLogger(__name__)
@@ -62,6 +72,7 @@ HOME_LAYOUT = [
     ("logos", "logo-marquee"),
     ("welcome", "rich-text"),
     ("benefits", "icon-benefits"),
+    ("how-it-works", "elite-how-it-works"),
     ("advantage-1", "image-with-text-custom"),
     ("advantage-2", "image-with-text-custom"),
     ("comparison", "comparaison-table"),
@@ -70,22 +81,29 @@ HOME_LAYOUT = [
     ("photo-reviews", "reviews-slider"),
     ("reviews", "reviews"),
     ("faq", "faq-section"),
+    ("faq-image", "faq-collapsible"),
 ]
 PRODUCT_LAYOUT = [
     ("main", "main-product"),
     ("logos", "logo-marquee"),
     ("before-after", "comparison-slider"),
     ("advantage-4", "image-with-text-custom"),
+    ("how-it-works", "elite-how-it-works"),
     ("videos", "ugc-videos"),
     ("comparison", "comparaison-table"),
     ("advantage-5", "image-with-text-custom"),
     ("specifications", "Specifications-custom"),
     ("advantage-6", "image-with-text-custom"),
     ("benefits", "icon-benefits"),
-    ("reviews", "reviews-slider"),
+    ("reviews", "elite-reviews"),
     ("faq", "faq-section"),
 ]
-REVIEW_SECTIONS = {"reviews", "reviews-slider"}
+REVIEW_SECTIONS = {"reviews", "reviews-slider", "elite-reviews"}
+# Sections that Story does not have: they take no Story section in the page order
+EXTRA_SECTIONS = {"elite-how-it-works", "faq-collapsible"}
+# Story sections shown by another Elite section than STORY_TO_ELITE's (product reviews in a grid)
+_STORY_MATCH = {"elite-reviews": {"reviews", "reviews-two"}}
+HOW_IT_WORKS_STEPS = 4
 
 # Items of a Story section → items of the Elite section: (Story block type, Elite block type)
 _ITEMS = {
@@ -114,6 +132,36 @@ STORY_HEADER = {"logo_position": "middle-left", "mobile_logo_position": "center"
 STORY_FOOTER_ICONS = {"slides_on_desktop": 4, "alignment": "center", "padding_top": 0, "padding_bottom": 24}
 _FOOTER_ICONS = ("shipping", "lock", "refresh", "thumbs-up")
 STORY_FOOTER = {"padding_top": 24, "padding_bottom": 24, "logo_width": 160}
+
+# The seller's rules for every section (2026-12-10): 32 px margins, image-with-text pictures on half the width,
+# centred texts, bigger logos. Applied after Story's layout, so they win over it. The product's own
+# pictures keep Story's size: larger ones crop the seller's photos. The review carousel shows no
+# photos (the seller's choice); every review section has a switch for them.
+TOOL_PADDING = 32
+_PADDINGS = ("padding_top", "padding_bottom", "padding_top_mobile", "padding_bottom_mobile")
+TOOL_SETTINGS = {
+    "image-with-text-custom": {"desktop_image_width": "medium"},
+    "logo-marquee": {"logo_height": 80},
+    "rich-text": {"content_alignment": "center"},
+    "icon-benefits": {"text_alignment": "center"},
+    "Specifications-custom": {"desktop_alignment": "center"},
+    "reviews-slider": {"desktop_alignment": "center", "show_photos": True},
+    "reviews": {"show_photos": False},
+    "faq-collapsible": {"subheading": "", "description": "", "enable_image": True},
+    "elite-reviews": {"columns_desktop": 3, "columns_mobile": "2", "text_alignment": "center", "show_photos": True},
+    "elite-how-it-works": {"columns_desktop": 4, "text_alignment": "center"},
+}
+TOOL_BLOCKS = {
+    # the pack decides what is bought: no "buy now" button that would skip it
+    "main-product": {"title": {"title_alignment": "center"}, "buy_buttons": {"show_dynamic_checkout": False}},
+}
+TOOL_HEADER = {"show_search": False, "show_account": False}
+OFFER_DAYS = 7  # the countdown ends a week after the theme is made; the seller sets their real end date
+
+
+def offer_end(today: date | None = None) -> str:
+    """End of the offer shown by the countdown, in the format of Elite's setting."""
+    return f"{(today or date.today()) + timedelta(days=OFFER_DAYS):%Y-%m-%d} 23:59:00"
 
 
 # ── Detection ──────────────────────────────────────────────────────────────────
@@ -338,6 +386,18 @@ def _story_layout(elite_type: str, story: dict) -> tuple[dict, dict[str, dict]]:
     return {}, {}
 
 
+def _tool_layout(ed: Path, section: dict) -> None:
+    """The seller's own rules, on top of Story's layout."""
+    schema = _schema(ed, section["type"])
+    specs = _specs(schema.get("settings"))
+    _put(section, specs, {**{key: TOOL_PADDING for key in _PADDINGS if key in specs},
+                          **TOOL_SETTINGS.get(section["type"], {})})
+    for block in (section.get("blocks") or {}).values():
+        values = TOOL_BLOCKS.get(section["type"], {}).get(block.get("type"))
+        if values:
+            _put(block, _block_specs(schema, block["type"]), values)
+
+
 def _apply_layout(ed: Path, section: dict, story: dict | None) -> None:
     if not story:
         return
@@ -376,9 +436,14 @@ def _shape(ed: Path, section_id: str, section: dict, story: dict | None) -> dict
             shaped = _exactly(blocks, "category", 1, preset_blocks) + shaped
     elif stype in REVIEW_SECTIONS:
         shaped = []  # filled with the example reviews by elite_modifier
+    elif stype == "elite-how-it-works":
+        shaped = _exactly(blocks, "step", HOW_IT_WORKS_STEPS, preset_blocks)
+    elif stype == "faq-collapsible":
+        shaped = _exactly(blocks, "row", FAQ_QUESTIONS, preset_blocks)
     elif stype == "main-product":
         section = _shape_main_product(ed, section, story)
         _apply_layout(ed, section, story)
+        _tool_layout(ed, section)
         return section
     else:
         shaped = blocks
@@ -388,6 +453,7 @@ def _shape(ed: Path, section_id: str, section: dict, story: dict | None) -> dict
     else:
         section.pop("disabled", None)
     _apply_layout(ed, section, story)
+    _tool_layout(ed, section)
     return section
 
 
@@ -432,6 +498,16 @@ def _shape_main_product(ed: Path, section: dict, story: dict | None) -> dict:
 
     if not story_order:  # no Story template: Elite's own blocks, as they are
         return section
+    # The pack right above the buy button, the payment icons right under it
+    buy = next((i for i, b in enumerate(story_order) if blocks[b].get("type") == "buy_buttons"), None)
+    if buy is not None and allowed >= {"elite_bundle", "elite_payment"}:
+        for block_id, block_type, at in (("elite-bundle", "elite_bundle", buy), ("elite-payment", "elite_payment", buy + 2)):
+            own = next((b for b in order if blocks[b].get("type") == block_type), None)
+            block_id = own or block_id
+            blocks.setdefault(block_id, {"type": block_type, "settings": {}}).pop("disabled", None)
+            if block_id in story_order:
+                story_order.remove(block_id)
+            story_order.insert(at, block_id)
     rest = [b for b in order if b not in story_order]
     for block_id in rest:
         if blocks[block_id].get("type") != "@app":
@@ -441,17 +517,26 @@ def _shape_main_product(ed: Path, section: dict, story: dict | None) -> dict:
     return section
 
 
+def _matches(story_section: dict, section_type: str) -> bool:
+    story_type = story_section.get("type")
+    return STORY_TO_ELITE.get(story_type) == section_type or story_type in _STORY_MATCH.get(section_type, ())
+
+
 def _layout(instances: _Instances, ed: Path, layout: list[tuple[str, str]], original: dict, template: str) -> dict:
     story = story_sections(template)
     sections, order = {}, []
-    for index, (section_id, section_type) in enumerate(layout):
+    position = 0  # next Story section; the added sections take none
+    for section_id, section_type in layout:
+        story_section = None
+        if section_type not in EXTRA_SECTIONS:
+            story_section = story[position] if position < len(story) else None
+            position += 1
+            if story_section and not _matches(story_section, section_type):
+                logger.warning("Elite rebuild: Story's %s does not match %s", story_section.get("type"), section_type)
+                story_section = None
         if not (ed / "sections" / f"{section_type}.liquid").exists():
             logger.warning("Elite rebuild: section %s missing from this theme, skipped", section_type)
             continue
-        story_section = story[index] if index < len(story) else None
-        if story_section and STORY_TO_ELITE.get(story_section.get("type")) != section_type:
-            logger.warning("Elite rebuild: Story's %s does not match %s", story_section.get("type"), section_type)
-            story_section = None
         sections[section_id] = _shape(ed, section_id, instances.get(section_type), story_section)
         order.append(section_id)
     rebuilt = {k: v for k, v in original.items() if k not in ("sections", "order")}
@@ -461,18 +546,59 @@ def _layout(instances: _Instances, ed: Path, layout: list[tuple[str, str]], orig
 
 # ── Header, footer, global design ─────────────────────────────────────────────
 
+def _countdown(ed: Path) -> dict:
+    """Elite's "Conversion Timer Pro" with the tool's margins; elite_modifier writes the offer in it."""
+    schema = _schema(ed, "countdown-section")
+    section = {"type": "countdown-section", "settings": {}}
+    _put(section, _specs(schema.get("settings")), {"end_datetime": offer_end(), **{k: TOOL_PADDING for k in _PADDINGS}})
+    return section
+
+
 def _ensure_header(ed: Path) -> bool:
-    """The logo where Story puts it."""
+    """Announcement bar, then the countdown, then the header with the logo where Story puts it.
+
+    Elite's scrolling ticker repeated one sentence across the whole page: the seller wants it gone,
+    the announcement bar says it once.
+    """
     path = ed / "sections" / "header-group.json"
     if not path.exists():
         return False
     data, comment, compact = _read(path)
-    header = next((s for s in (data.get("sections") or {}).values() if s.get("type") == "header"), None)
+    sections = data.setdefault("sections", {})
+    order = data.setdefault("order", list(sections))
+    header = next((s for s in sections.values() if s.get("type") == "header"), None)
     if header is None:
         return False
-    before = json.dumps(header, sort_keys=True)
-    _put(header, _specs(_schema(ed, "header").get("settings")), STORY_HEADER)
-    if json.dumps(header, sort_keys=True) == before:
+    before = json.dumps(data, sort_keys=True)
+    for sid in [sid for sid, s in sections.items() if s.get("type") == "horizontal-ticker"]:
+        sections.pop(sid)
+        if sid in order:
+            order.remove(sid)
+
+    bar_id = next((sid for sid in order if sections.get(sid, {}).get("type") == "announcement-bar"), None)
+    if bar_id is None and (ed / "sections" / "announcement-bar.liquid").exists():
+        bar_id = "announcement-bar"
+        sections[bar_id] = {"type": "announcement-bar", "settings": {}}
+        order.insert(0, bar_id)
+    if bar_id is not None:
+        bar = sections[bar_id]
+        bar.pop("disabled", None)
+        if not _blocks(bar):
+            bar["blocks"] = {f"{bar_id}-0": {"type": "announcement", "settings": {}}}
+            bar["block_order"] = [f"{bar_id}-0"]
+        else:  # one message, no rotation
+            first = (bar.get("block_order") or list(bar["blocks"]))[0]
+            bar["blocks"] = {first: bar["blocks"][first]}
+            bar["block_order"] = [first]
+
+    if (ed / "sections" / "countdown-section.liquid").exists() and not any(
+            s.get("type") == "countdown-section" for s in sections.values()):
+        sections["offer-timer"] = _countdown(ed)
+        at = order.index(bar_id) + 1 if bar_id in order else 0
+        order.insert(at, "offer-timer")
+
+    _put(header, _specs(_schema(ed, "header").get("settings")), {**STORY_HEADER, **TOOL_HEADER})
+    if json.dumps(data, sort_keys=True) == before:
         return False
     write_theme_json(path, data, comment, compact)
     return True
@@ -510,10 +636,12 @@ def _ensure_footer(ed: Path, instances: _Instances) -> bool:
         footer_index = next((i for i, sid in enumerate(order) if sections.get(sid, {}).get("type") == "footer"), len(order))
         order.insert(footer_index, "footer-guarantees")
 
+    if sections.get("footer-guarantees", {}).get("type") == "icon-benefits":
+        _tool_layout(ed, sections["footer-guarantees"])
     footer = next((s for s in sections.values() if s.get("type") == "footer"), None)
     if footer is not None:
         schema = _schema(ed, "footer")
-        _put(footer, _specs(schema.get("settings")), {k: STORY_FOOTER[k] for k in ("padding_top", "padding_bottom")})
+        _put(footer, _specs(schema.get("settings")), {k: TOOL_PADDING for k in ("padding_top", "padding_bottom")})
         own = _blocks(footer)
         pick = lambda t: copy.deepcopy((_first(own, t) or [{"type": t, "settings": {}}])[0])
         menus = [b for b in own if b.get("type") == "link_list"]
@@ -590,7 +718,7 @@ def rebuild_elite_structure(ed: Path) -> set[str]:
     templates = {name: ed / "templates" / f"{name}.json" for name in ("index", "product")}
     loaded = {name: _read(path) for name, path in templates.items() if path.exists()}
     instances = _Instances(ed, [entry[0] for entry in loaded.values()])
-    modified: set[str] = set()
+    modified: set[str] = install_elite_code(ed)
 
     for name, layout in (("index", HOME_LAYOUT), ("product", PRODUCT_LAYOUT)):
         if name not in loaded:

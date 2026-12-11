@@ -1,0 +1,138 @@
+{%- comment -%} "How it works": a badge, a title, numbered cards (picture, title, text) and a note. Added by the theme tool. {%- endcomment -%}
+{%- assign s = section.settings -%}
+<section
+  id="ehw-{{ section.id }}"
+  class="ehw ehw--{{ s.text_alignment }}"
+  style="
+    --ehw-bg: {{ s.background_color }};
+    --ehw-card: {{ s.card_color }};
+    --ehw-border: {{ s.border_color }};
+    --ehw-number: {{ s.number_color }};
+    --ehw-badge: {{ s.badge_color }};
+    --ehw-columns: {{ s.columns_desktop }};
+    padding-top: {{ s.padding_top }}px;
+    padding-bottom: {{ s.padding_bottom }}px;
+  "
+>
+  <div class="page-width ehw__inner">
+    {%- if s.badge != blank -%}
+      <p class="ehw__badge">{{ s.badge }}</p>
+    {%- endif -%}
+    {%- if s.heading != blank -%}
+      <h2 class="ehw__heading h2">{{ s.heading }}</h2>
+    {%- endif -%}
+    <div class="ehw__cards">
+      {%- for block in section.blocks -%}
+        <div class="ehw__card" {{ block.shopify_attributes }}>
+          <div class="ehw__media">
+            {%- if block.settings.image != blank -%}
+              {{ block.settings.image | image_url: width: 800 | image_tag: loading: 'lazy', widths: '300, 500, 800', sizes: '(min-width: 990px) 25vw, 80vw' }}
+            {%- else -%}
+              {{ 'image' | placeholder_svg_tag: 'ehw__placeholder' }}
+            {%- endif -%}
+          </div>
+          <span class="ehw__number">{{ forloop.index }}</span>
+          {%- if block.settings.title != blank -%}
+            <h3 class="ehw__title">{{ block.settings.title }}</h3>
+          {%- endif -%}
+          {%- if block.settings.text != blank -%}
+            <p class="ehw__text">{{ block.settings.text }}</p>
+          {%- endif -%}
+        </div>
+      {%- endfor -%}
+    </div>
+    {%- if s.note != blank -%}
+      <p class="ehw__note">{{ s.note }}</p>
+    {%- endif -%}
+  </div>
+</section>
+
+{% style %}
+  #ehw-{{ section.id }} { background: var(--ehw-bg); }
+  #ehw-{{ section.id }} .ehw__inner { display: flex; flex-direction: column; align-items: center; }
+  #ehw-{{ section.id }} .ehw__badge {
+    margin: 0 0 1.4rem; padding: 0.6rem 1.4rem; border-radius: 999px;
+    background: var(--ehw-badge); border: 1px solid rgba(0, 0, 0, 0.08);
+    font-size: 1.3rem; letter-spacing: 0.06em; text-transform: uppercase;
+  }
+  #ehw-{{ section.id }} .ehw__heading { margin: 0 0 2.4rem; text-align: center; }
+  #ehw-{{ section.id }} .ehw__cards {
+    width: 100%; display: grid; gap: 1.6rem;
+    grid-template-columns: repeat(var(--ehw-columns), minmax(0, 1fr));
+  }
+  #ehw-{{ section.id }} .ehw__card {
+    display: flex; flex-direction: column; align-items: flex-start; gap: 1rem;
+    padding: 1.8rem; border-radius: 24px; background: var(--ehw-card); border: 1px solid var(--ehw-border);
+  }
+  #ehw-{{ section.id }}.ehw--center .ehw__card { align-items: center; text-align: center; }
+  #ehw-{{ section.id }} .ehw__media {
+    width: 100%; aspect-ratio: 1 / 1; border-radius: 16px; overflow: hidden;
+    background: rgba(var(--color-base-text, 26, 26, 26), 0.05);
+  }
+  #ehw-{{ section.id }} .ehw__media img,
+  #ehw-{{ section.id }} .ehw__media svg { width: 100%; height: 100%; object-fit: cover; display: block; }
+  #ehw-{{ section.id }} .ehw__number {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 3rem; height: 3rem; border-radius: 50%;
+    background: var(--ehw-number); color: #fff; font-size: 1.4rem; font-weight: 600;
+  }
+  #ehw-{{ section.id }} .ehw__title { margin: 0; font-size: 2rem; line-height: 1.25; font-weight: 700; }
+  #ehw-{{ section.id }} .ehw__text { margin: 0; font-size: 1.5rem; line-height: 1.5; }
+  #ehw-{{ section.id }} .ehw__note {
+    margin: 2rem 0 0; max-width: 72rem; text-align: center; font-style: italic; font-size: 1.4rem;
+  }
+  @media screen and (max-width: 989px) {
+    #ehw-{{ section.id }} .ehw__cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @media screen and (max-width: 749px) {
+    #ehw-{{ section.id }} .ehw__cards {
+      display: flex; overflow-x: auto; scroll-snap-type: x mandatory; gap: 1.2rem;
+      padding-bottom: 0.6rem; -webkit-overflow-scrolling: touch;
+    }
+    #ehw-{{ section.id }} .ehw__card { flex: 0 0 78%; scroll-snap-align: center; }
+    #ehw-{{ section.id }} .ehw__title { font-size: 1.8rem; }
+  }
+{% endstyle %}
+
+{% schema %}
+{
+  "name": "Comment ça marche",
+  "settings": [
+    { "type": "text", "id": "badge", "label": "Badge", "default": "Comment ça marche" },
+    { "type": "text", "id": "heading", "label": "Titre", "default": "Simple comme 1, 2, 3" },
+    { "type": "textarea", "id": "note", "label": "Petite note sous les étapes" },
+    {
+      "type": "select", "id": "text_alignment", "label": "Alignement du texte", "default": "center",
+      "options": [ { "value": "center", "label": "Centré" }, { "value": "left", "label": "À gauche" } ]
+    },
+    { "type": "range", "id": "columns_desktop", "label": "Étapes par ligne sur ordinateur", "min": 2, "max": 4, "step": 1, "default": 4 },
+    { "type": "header", "content": "Couleurs" },
+    { "type": "color", "id": "background_color", "label": "Fond de la section", "default": "#ffffff" },
+    { "type": "color", "id": "card_color", "label": "Fond des cartes", "default": "#ffffff" },
+    { "type": "color", "id": "border_color", "label": "Bordure des cartes", "default": "#ececec" },
+    { "type": "color", "id": "badge_color", "label": "Fond du badge", "default": "#fdf1c7" },
+    { "type": "color", "id": "number_color", "label": "Fond des numéros", "default": "#16294d" },
+    { "type": "header", "content": "Espacement" },
+    { "type": "range", "id": "padding_top", "label": "Marge supérieure", "min": 0, "max": 100, "step": 4, "unit": "px", "default": 32 },
+    { "type": "range", "id": "padding_bottom", "label": "Marge inférieure", "min": 0, "max": 100, "step": 4, "unit": "px", "default": 32 }
+  ],
+  "blocks": [
+    {
+      "type": "step",
+      "name": "Étape",
+      "settings": [
+        { "type": "image_picker", "id": "image", "label": "Image" },
+        { "type": "text", "id": "title", "label": "Titre", "default": "Étape" },
+        { "type": "textarea", "id": "text", "label": "Texte", "default": "Expliquez cette étape en une ou deux phrases." }
+      ]
+    }
+  ],
+  "max_blocks": 6,
+  "presets": [
+    {
+      "name": "Comment ça marche",
+      "blocks": [ { "type": "step" }, { "type": "step" }, { "type": "step" }, { "type": "step" } ]
+    }
+  ]
+}
+{% endschema %}

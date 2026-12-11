@@ -1,4 +1,5 @@
 import logging
+import re
 import zipfile
 import json
 from pathlib import Path
@@ -197,6 +198,103 @@ def _repair_dangling_block_order(source_dir: Path) -> int:
     return repaired
 
 
+# Shopify's limits on the texts of a section or block schema. A file over one of them is silently dropped at
+# upload, and every template using it is refused with it (a missing main-product = 404 on every product page).
+SCHEMA_TEXT_LIMITS = {"label": 70, "option": 50, "info": 500, "name": 25}
+_SCHEMA_TAG = re.compile(r"\{%-?\s*schema\s*-?%\}(.*?)\{%-?\s*endschema\s*-?%\}", re.S)
+
+
+def _shorten(text: str, limit: int) -> str:
+    """The text cut at a word before `limit` characters, without a dangling bracket or punctuation."""
+    cut = text[:limit]
+    if len(text) > limit and " " in cut:
+        cut = cut[:cut.rfind(" ")]
+    if cut.count("(") > cut.count(")"):
+        cut = cut[:cut.rfind("(")]
+    words = cut.rstrip(" ,;:-–(").split(" ")
+    while len(words) > 2 and len(words[-1]) <= 3:  # no "... of the", "... au"
+        words.pop()
+    return " ".join(words).rstrip(" ,;:-–(") or text[:limit]
+
+
+def _enforce_schema_limits(source_dir: Path) -> list[str]:
+    """Final safety net: no section or block schema keeps a text Shopify refuses. Returns what was shortened.
+
+    The translation already respects these limits; this catches any other code path. Only an over-long text
+    changes, the rest of the file is left byte for byte.
+    """
+    fixed: list[str] = []
+    files = sorted(source_dir.glob("sections/*.liquid")) + sorted(source_dir.glob("blocks/*.liquid"))
+    for f in files:
+        source = f.read_text(encoding="utf-8", errors="replace")
+        match = _SCHEMA_TAG.search(source)
+        if not match:
+            continue
+        try:
+            schema = json.loads(match.group(1))
+        except ValueError:
+            continue
+        if not isinstance(schema, dict):
+            continue
+        changes: list[str] = []
+
+        def fit(node: dict, key: str, limit: int, where: str) -> None:
+            value = node.get(key)
+            if isinstance(value, str) and not value.startswith("t:") and len(value) > limit:
+                node[key] = _shorten(value, limit)
+                changes.append(f"{f.name} {where} {key}: {value!r} -> {node[key]!r}")
+
+        def settings(items, where: str) -> None:
+            for s in items if isinstance(items, list) else []:
+                if not isinstance(s, dict):
+                    continue
+                here = f"{where}/{s.get('id', s.get('type'))}"
+                fit(s, "label", SCHEMA_TEXT_LIMITS["label"], here)
+                fit(s, "info", SCHEMA_TEXT_LIMITS["info"], here)
+                for option in s.get("options") if isinstance(s.get("options"), list) else []:
+                    if isinstance(option, dict):
+                        fit(option, "label", SCHEMA_TEXT_LIMITS["option"], f"{here} option")
+
+        fit(schema, "name", SCHEMA_TEXT_LIMITS["name"], "section")
+        settings(schema.get("settings"), "section")
+        for block in schema.get("blocks") if isinstance(schema.get("blocks"), list) else []:
+            if isinstance(block, dict):
+                fit(block, "name", SCHEMA_TEXT_LIMITS["name"], f"block {block.get('type')}")
+                settings(block.get("settings"), f"block {block.get('type')}")
+        if changes:
+            # Only the changed strings are rewritten, so the rest of the schema keeps its exact form
+            text = match.group(1)
+            for change in changes:
+                logger.warning(f"_enforce_schema_limits: {change}")
+            for old, new in _changed_strings(json.loads(text), schema):
+                for written in (json.dumps(old, ensure_ascii=False), json.dumps(old)):
+                    if written in text:
+                        text = text.replace(written, json.dumps(new, ensure_ascii=False), 1)
+                        break
+            try:
+                same = json.loads(text) == schema
+            except ValueError:
+                same = False
+            if not same:  # written another way in the file: write the whole schema
+                text = "\n" + json.dumps(schema, ensure_ascii=False, indent=2) + "\n"
+            f.write_bytes((source[:match.start(1)] + text + source[match.end(1):]).encode("utf-8"))
+            fixed += changes
+    return fixed
+
+
+def _changed_strings(old, new):
+    """(old text, new text) of every string that differs between two parsed schemas of the same shape."""
+    if isinstance(old, dict) and isinstance(new, dict):
+        for key in old:
+            if key in new:
+                yield from _changed_strings(old[key], new[key])
+    elif isinstance(old, list) and isinstance(new, list):
+        for a, b in zip(old, new):
+            yield from _changed_strings(a, b)
+    elif isinstance(old, str) and isinstance(new, str) and old != new:
+        yield old, new
+
+
 def _create_zip(source_dir: Path, zip_path: Path):
     """Create a ZIP file from a directory, excluding internal temp directories."""
     # Verify required files exist before starting
@@ -207,6 +305,7 @@ def _create_zip(source_dir: Path, zip_path: Path):
             )
 
     _repair_dangling_block_order(source_dir)
+    _enforce_schema_limits(source_dir)
 
     # Guard: Shopify allows only ONE *.default.json and ONE *.default.schema.json.
     # If _switch_locale_files() left duplicates, abort before producing a broken ZIP.

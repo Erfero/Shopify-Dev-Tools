@@ -1,0 +1,22 @@
+{%- comment -%}
+  Payment icons, added by the theme tool.
+  Params:
+  - types: payment types in display order, separated by commas (names of payment_type_svg_tag)
+  - heading: optional text above the icons
+  - look: 'product' (small cards under the buy button) or 'cart' (larger cards under the checkout button)
+  - block: optional, for the theme editor
+{%- endcomment -%}
+{%- assign list = types | default: 'master,visa,american_express,apple_pay,shopify_pay,paypal' | split: ',' -%}
+<div class="elite-pay elite-pay--{{ look | default: 'product' }}"{% if block %} {{ block.shopify_attributes }}{% endif %}>
+  {%- if heading != blank -%}
+    <p class="elite-pay__heading">{{ heading }}</p>
+  {%- endif -%}
+  <ul class="elite-pay__list" role="list">
+    {%- for type in list -%}
+      {%- assign name = type | strip -%}
+      {%- if name != blank -%}
+        <li class="elite-pay__item">{{ name | payment_type_svg_tag: class: 'elite-pay__icon' }}</li>
+      {%- endif -%}
+    {%- endfor -%}
+  </ul>
+</div>

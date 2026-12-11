@@ -17,6 +17,7 @@ const SECTION_LABELS: Record<string, string> = {
   legal_pages: "Pages legales",
   story_page: "Notre histoire",
   global_texts: "Textes globaux",
+  offer: "Pack, minuteur et « Comment ça marche »",
 };
 
 interface TextPreviewProps {
@@ -69,6 +70,11 @@ function getHighlight(sectionKey: string, data: Record<string, unknown>): string
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const d = data as any;
       return d.header?.announcement_timer || d.footer?.brand_text?.slice(0, 80) || null;
+    }
+    if (sectionKey === "offer") {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const d = data as any;
+      return d.bundle?.headline || d.timer?.heading || null;
     }
     if (sectionKey === "legal_pages") {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any

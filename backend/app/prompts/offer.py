@@ -82,7 +82,8 @@ CONTRAINTES :
 - Exactement 3 options : la 1re est l'offre simple (buy 1, free 0, discount_percent 0, pas de bandeau) ; les suivantes donnent de plus en plus d'avantages
 - Une offre a soit des articles offerts, soit une réduction, jamais les deux ; discount_percent entre 0 et 40 ; 6 articles au plus par offre
 - Le titre de chaque offre suit exactement ses nombres ; le minuteur reprend la meilleure offre avec les mêmes nombres
-- Le minuteur dure plusieurs jours : jamais « aujourd'hui », « ce soir », « avant la fin de la journée », ni une durée ou une heure ; écris plutôt « jusqu'à la fin de l'offre » ou « avant la fin du compte à rebours »
+- L'offre dure plusieurs jours : ni le minuteur ni le bandeau ne disent « aujourd'hui », « ce soir », « avant la fin de la journée », une durée ou une heure ; écris plutôt « jusqu'à la fin de l'offre » ou « avant la fin du compte à rebours »
+- Les réductions du pack sont celles que tu choisis ici, pas des chiffres inventés : écris-les avec le signe % (« -15 % »), jamais en lettres
 - Titres d'offre : 30 caractères maximum ; sous-titres : 45 ; étiquettes et bandeaux : 20 ; titre du pack : 35
 - how_it_works.steps : {steps_rule}
 - Pas de HTML, pas d'emoji

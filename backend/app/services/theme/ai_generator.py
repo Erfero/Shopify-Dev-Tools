@@ -4,6 +4,7 @@ import logging
 import base64
 import httpx
 import io
+import re
 from pathlib import Path
 from typing import AsyncGenerator
 
@@ -259,6 +260,21 @@ def _with_seller_notes(system_prompt: str, user_prompt: str, context: dict) -> t
     return system_prompt, user_prompt
 
 
+# A French elision written with a space ("J' en profite", seen from the real model) is never right
+_ELISION = re.compile(r"\b([CDJLMNSTcdjlmnst]|[Qq]u|[Jj]usqu|[Ll]orsqu|[Pp]uisqu)(['’])\s+(?=[A-Za-zÀ-ÖØ-öø-ÿ])")
+
+
+def join_elisions(node):
+    """The generated texts with French elisions joined to their word, keys and other values unchanged."""
+    if isinstance(node, str):
+        return _ELISION.sub(r"\1\2", node)
+    if isinstance(node, list):
+        return [join_elisions(x) for x in node]
+    if isinstance(node, dict):
+        return {k: join_elisions(v) for k, v in node.items()}
+    return node
+
+
 async def _generate_step(step_id: str, prompt_builder, context: dict, image_paths: list[Path] | None) -> dict:
     """Generate one section's texts."""
     system_prompt, user_prompt = prompt_builder(context)
@@ -275,6 +291,8 @@ async def _generate_step(step_id: str, prompt_builder, context: dict, image_path
         result = await ensure_language(
             result, context["language"], [context["store_name"], *context["product_names"]]
         )
+    if context.get("language") == "fr":
+        result = join_elisions(result)
 
     # Read by theme_modifier to choose the title of the second product accordion
     if step_id == "product_page":
